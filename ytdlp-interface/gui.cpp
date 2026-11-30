@@ -9,6 +9,15 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 
+namespace
+{
+	struct queue_worker_exit
+	{
+		std::atomic_uint &count;
+		~queue_worker_exit() { --count; }
+	};
+}
+
 settings_t GUI::conf;
 std::unordered_map<std::string, settings_t> GUI::conf_presets;
 nana::internationalization GUI::lang;
@@ -64,48 +73,16 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 	tqueue.interval(std::chrono::milliseconds {350});
 	tqueue.elapse([this]
 	{
-		if(conf.cb_clear_done)
-		{
-			std::vector<std::wstring> completed;
-
-			for(size_t cat {0}; cat < lbq.size_categ(); cat++)
+		if(conf.cb_clear_done && !thr_queue_remove.joinable())
+			for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
 				for(auto item : lbq.at(cat))
-				{
-					const auto text {item.text(3)};
-					if(text == "done")
-						completed.push_back(item.value<lbqval_t>().url);
-				}
-
-			if(!completed.empty())
-			{
-				lbq.auto_draw(false);
-				autostart_next_item = false;
-				for(auto &url : completed)
-				{
-					if(!bottoms.at(url).dl_thread.joinable())
-					{
-						auto item {lbq.item_from_value(url)};
-						if(item != lbq.empty_item)
-							queue_remove_item(url, false);
-					}
-				}
-				autostart_next_item = true;
-				auto sel {lbq.selected()};
-				if(sel.size() > 1)
-					for(auto n {1}; n < sel.size(); n++)
-						lbq.at(sel[n]).select(false);
-				lbq.auto_draw(true);
-				queue_save();
-				if(!queue_panel.visible())
-				{
-					show_output();
-					api::refresh_window(*this);
-				}
-			}
-		}
+					if(item.text(3) == "done")
+						completed_to_clear.insert(item.value<lbqval_t>().url);
+		clear_completed_items();
 		if(!lbq_url_to_select.empty())
 		{
-			lbq.item_from_value(lbq_url_to_select).select(true);
+			auto item = lbq.item_from_value(lbq_url_to_select);
+			if(item != lbq.empty_item) item.select(true);
 			lbq_url_to_select.clear();
 		}
 		if(start_suspend_fm)
@@ -709,8 +686,10 @@ bool GUI::process_queue_item(std::wstring url)
 			queue_save_item(bottom, {item.text(1), item.text(2), "queued", "---",
 				item.text(5), item.text(6), item.text(7), item.text(8)});
 
+		++queue_workers;
 		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url, expected_files, collection]
 		{
+			queue_worker_exit finished {queue_workers};
 			working = true;
 			auto ca {tbpipe.colored_area_access()};
 			bool ca_change {false};
@@ -1107,8 +1086,10 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 		if(has_data)
 			++loading_cached_items;
 
+		++queue_workers;
 		bottom.info_thread = std::thread([&, url, has_data]
 		{
+			queue_worker_exit finished {queue_workers};
 			total_info_threads++;
 			bottom.info_thread_id = GetCurrentThreadId();
 
@@ -1129,18 +1110,10 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 			auto favicon_url {lbq.favicon_url_from_value(url)};
 			if(!favicon_url.empty())
 			{
-				const auto &working {bottom.working_info};
-				std::function<void(paint::image&)> cbfn = [favicon_url, url, &working, this](paint::image &img)
+				std::function<void(paint::image&)> cbfn = [url, this](paint::image &img)
 				{
-					if(working && !g_exiting && !lbq.force_no_thread_safe_ops())
-					{
-						auto item {lbq.item_from_value(url)};
-						if(item != lbq.empty_item)
-						{
-							item.value<lbqval_t>().pimg = &img;
-							PostMessage(hwnd, WM_REFRESH, reinterpret_cast<WPARAM>(lbq.handle()), 0);
-						}
-					}
+					if(!g_exiting)
+						SendMessage(hwnd, WM_QUEUE_FAVICON, reinterpret_cast<WPARAM>(&url), reinterpret_cast<LPARAM>(&img));
 				};
 				favicons[favicon_url].add(favicon_url, cbfn);
 			}

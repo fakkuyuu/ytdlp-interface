@@ -62,7 +62,11 @@ private:
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
 	const std::string ver_tag {"v2.20.0"}, title {"ytdlp-interface " + ver_tag.substr(0, 5)};
 	const unsigned MINW {900}, MINH {700}; // min client area size
-	nana::drawerbase::listbox::item_proxy *last_selected {nullptr};
+	std::wstring last_selected;
+	std::unordered_set<std::wstring> completed_to_clear;
+	std::atomic_uint queue_workers {0};
+	bool clearing_completed {false}, queue_menu_open {false};
+	void clear_completed_items();
 	nana::timer tmsg, tqueue, t_load_qitem_data, t_url_flash;
 	std::string tmsg_title, tmsg_text;
 	nana::window tmsg_parent;
