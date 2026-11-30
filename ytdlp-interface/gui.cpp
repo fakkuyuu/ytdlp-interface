@@ -120,7 +120,7 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 			queue_write_warning_shown = true;
 			tmsg_parent = *this;
 			tmsg_title = "Queue recovery";
-			tmsg_text = "Some queue changes could not be saved. Check that the settings folder is writable and has free space.";
+			tmsg_text = "Some queue changes could not be saved.\n\n" + queue_storage::error_message();
 		}
 		if(queue_autostart_pending && !loading_cached_items)
 		{

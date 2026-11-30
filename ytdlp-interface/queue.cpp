@@ -1163,8 +1163,9 @@ void GUI::queue_save_item(gui_bottom &bottom, const qline_t &columns, bool inclu
 		if(!queue_store().save_data(nana::to_utf8(bottom.url), std::move(data)))
 			queue_write_failed = true;
 	}
-	catch(const nlohmann::json::exception &)
+	catch(const std::exception &e)
 	{
+		queue_storage::report(infopath.parent_path() / "unfinished_qitems", e.what());
 		queue_write_failed = true;
 	}
 }

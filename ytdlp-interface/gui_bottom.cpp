@@ -406,7 +406,7 @@ void GUI::gui_bottom::to_json(nlohmann::json &j, bool include_output)
 			j["dlcmd"] = pgui->outbox.commands[url];
 	}
 	if(!outfile.empty())
-		j["outfile"] = outfile.string();
+		j["outfile"] = to_utf8(outfile.wstring());
 	if(!media_title.empty())
 		j["media_title"] = media_title;
 	if(!sub_format.empty())
@@ -414,7 +414,7 @@ void GUI::gui_bottom::to_json(nlohmann::json &j, bool include_output)
 	if(!sub_langs.empty())
 		j["sub_langs"] = sub_langs;
 
-	j["outpath"] = outpath.string();
+	j["outpath"] = to_utf8(outpath.wstring());
 	j["tbrate"] = rate;
 	j["com_rate"] = ratelim_unit;
 	j["cbtime"] = cbtime;

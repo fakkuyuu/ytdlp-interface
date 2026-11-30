@@ -4,6 +4,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <mutex>
+#include <cerrno>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -17,24 +19,44 @@ namespace queue_storage
 	namespace fs = std::filesystem;
 	using nlohmann::json;
 
+	inline std::mutex error_mutex;
+	inline std::string first_error;
+
+	inline bool report(const fs::path &path, const std::string &detail)
+	{
+		const auto bytes = path.u8string();
+		std::lock_guard<std::mutex> lock(error_mutex);
+		if(first_error.empty())
+			first_error = std::string(bytes.begin(), bytes.end()) + "\n" + detail;
+		return false;
+	}
+
+	inline std::string error_message()
+	{
+		std::lock_guard<std::mutex> lock(error_mutex);
+		return first_error;
+	}
+
 	inline bool write_json(const fs::path &path, const json &data, int indent = -1)
 	{
-		auto temporary {path};
+		auto temporary = path;
 		temporary += ".tmp";
 		std::error_code ec;
-
-		// Commit a complete file beside the previous copy before replacing it.
 		std::ofstream file {temporary, std::ios::binary | std::ios::trunc};
+		if(!file) return report(temporary, "Opening temporary file, errno " + std::to_string(errno));
+		std::string failure;
 		try { file << std::setw(indent > 0 ? indent : 0) << data; }
-		catch(const json::exception &) { file.setstate(std::ios::failbit); }
+		catch(const json::exception &e) { failure = e.what(); }
 		file.close();
-		if(file)
+		if(failure.empty() && !file) failure = "Writing temporary file, errno " + std::to_string(errno);
+		if(failure.empty())
 		{
 			fs::rename(temporary, path, ec);
 			if(!ec) return true;
+			failure = "Replacing file, system error " + std::to_string(ec.value());
 		}
 		fs::remove(temporary, ec);
-		return false;
+		return report(path, failure);
 	}
 
 	inline json read_json(const fs::path &path)
@@ -70,7 +92,8 @@ namespace queue_storage
 		{
 			std::error_code ec;
 			fs::create_directories(directory, ec);
-			return !ec && write_json(path, record);
+			if(ec) return report(directory, "Creating directory, system error " + std::to_string(ec.value()));
+			return write_json(path, record);
 		}
 
 	public:
@@ -102,14 +125,16 @@ namespace queue_storage
 		{
 			std::error_code ec;
 			fs::remove(done_path(url), ec);
-			return !ec;
+			return !ec || ec == std::errc::no_such_file_or_directory || report(done_path(url), "Removing completion record, system error " + std::to_string(ec.value()));
 		}
 
 		bool reset(const std::string &url) const
 		{
 			std::error_code ec;
 			fs::remove(data_path(url), ec);
-			return !ec && clear_done(url);
+			if(ec && ec != std::errc::no_such_file_or_directory)
+				return report(data_path(url), "Removing old data, system error " + std::to_string(ec.value()));
+			return clear_done(url);
 		}
 
 		void prune(const std::unordered_set<std::string> &keep) const
