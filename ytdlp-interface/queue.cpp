@@ -455,6 +455,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 								add_url(url, false, false, cat.position());
 							}
 						}
+						queue_save();
 						if(!first_url_in_list.empty())
 							lbq_erase_url_to_select = first_url_in_list;
 						lbq.auto_draw(true);
@@ -1054,102 +1055,135 @@ void GUI::make_columns_menu(nana::menu *m)
 }
 
 
-bool GUI::queue_save()
+void GUI::init_qitems()
 {
-	static std::mutex mtx;
-	std::lock_guard<std::mutex> lock {mtx};
-	if(fn_write_conf && lbq.item_count())
+	const auto saved_queue {conf.unfinished_queue_items};
+	const auto store {queue_store()};
+	auto legacy = queue_storage::read_json(infopath);
+	bool migrated {legacy.is_object()}, found_completed {false};
+	std::unordered_set<std::string> keep;
+
+	lbq.auto_draw(false);
+	for(const auto &[name, urls] : saved_queue)
 	{
-		conf.unfinished_queue_items.clear();
-		for(size_t cat {0}; cat < lbq.size_categ(); cat++)
+		size_t cat {0};
+		for(const auto &url : urls)
 		{
-			auto icat {lbq.at(cat)};
-			if(icat.size())
+			if(store.is_done(url))
 			{
-				auto &qitems {conf.unfinished_queue_items.emplace_back(icat.text(), std::vector<std::string>{}).second};
-				for(auto item : icat)
-				{
-					auto text {item.text(3)};
-					if(text != "done" && (text != "error" || text == "error" && conf.cb_save_errors))
-						qitems.push_back(nana::to_utf8(item.value<lbqval_t>().url));
-				}
+				found_completed = true;
+				continue;
 			}
+			keep.insert(queue_storage::key(url));
+			if(legacy.contains(url) && !store.has_data(url) && !store.save_data(url, std::move(legacy[url])))
+			{
+				migrated = false;
+				queue_write_failed = true;
+			}
+			if(!name.empty() && !cat)
+			{
+				auto category {lbq.append(name)};
+				category.inline_factory(1, nana::pat::make_factory<inline_widget>());
+				cat = category.position();
+			}
+			add_url(nana::to_wstring(url), false, false, cat, true);
 		}
-		return fn_write_conf();
 	}
-	return true;
+	if(migrated)
+	{
+		std::error_code ec;
+		fs::remove(infopath, ec);
+	}
+
+	queue_loaded = true;
+	if(found_completed && !queue_save())
+		for(const auto &[name, urls] : saved_queue)
+			for(const auto &url : urls)
+				keep.insert(queue_storage::key(url));
+	// Active information workers may already be writing temporary files.
+	store.prune(keep);
+
+	if(!lbq.item_count())
+		items_initialized = true;
+	lbq.auto_draw(true);
+	adjust_lbq_headers();
+
+	queue_autostart_pending = conf.cb_queue_autostart && lbq.item_count();
 }
 
 
-void GUI::queue_save_data(size_t max_qitems_to_process)
+bool GUI::queue_save()
 {
+	if(std::this_thread::get_id() != main_thread_id)
+	{
+		save_queue = true;
+		return true;
+	}
+	if(!queue_loaded || !fn_write_conf)
+		return true;
+
 	conf.unfinished_queue_items.clear();
-	unfinished_qitems_data.clear();
-	unsigned unfinished_qitems_with_data {0};
 	for(size_t cat {0}; cat < lbq.size_categ(); cat++)
 	{
 		auto icat {lbq.at(cat)};
-		if(icat.size())
+		std::vector<std::string> urls;
+		for(auto item : icat)
 		{
-			for(auto item : icat)
-			{
-				auto text {item.text(3)};
-				if(text != "done" && (text != "error" || text == "error" && conf.cb_save_errors))
-				{
-					auto &bot {bottoms.at(item.value<lbqval_t>())};
-					if(!bot.vidinfo.empty() || !bot.playlist_info.empty())
-						unfinished_qitems_with_data++;
-				}
-			}
+			const auto status {item.text(3)};
+			if(status != "done")
+				urls.push_back(nana::to_utf8(item.value<lbqval_t>().url));
 		}
+		if(!urls.empty())
+			conf.unfinished_queue_items.emplace_back(icat.text(), std::move(urls));
 	}
+	if(fn_write_conf())
+		return true;
 
-	if(unfinished_qitems_with_data <= 50 || max_qitems_to_process != -1)
+	queue_write_failed = true;
+	return false;
+}
+
+
+void GUI::queue_save_item(gui_bottom &bottom, const qline_t &columns, bool include_output)
+{
+	if(bottom.vidinfo.empty() && bottom.playlist_info.empty())
+		return;
+
+	try
 	{
-		size_t qitems_processed {0};
-		for(size_t cat {0}; cat < lbq.size_categ() && qitems_processed < max_qitems_to_process; cat++, qitems_processed++)
-		{
-			auto icat {lbq.at(cat)};
-			if(icat.size())
-			{
-				auto &qitems {conf.unfinished_queue_items.emplace_back(icat.text(), std::vector<std::string>{}).second};
-				for(auto item : icat)
-				{
-					auto text {item.text(3)};
-					if(text != "done" && (text != "error" || text == "error" && conf.cb_save_errors))
-					{
-						const auto wurl {item.value<lbqval_t>().url};
-						const auto url {nana::to_utf8(wurl)};
-						qitems.push_back(url);
-						auto &bottom {bottoms.at(url)};
-						if(!bottom.vidinfo.empty() || !bottom.playlist_info.empty())
-						{
-							if(max_qitems_to_process == -1 || bottom.playlist_info.empty() || bottom.playlist_info["entries"].size() <= 10)
-							{
-								auto &j {unfinished_qitems_data[url]};
-								bottom.to_json(j);
-								j["columns"]["website"] = item.text(1);
-								j["columns"]["status"] = text;
-								j["columns"]["eta"] = item.text(4);
-								j["columns"]["format"] = item.text(5);
-								j["columns"]["format_note"] = item.text(6);
-								j["columns"]["ext"] = item.text(7);
-								j["columns"]["fsize"] = item.text(8);
-							}
-						}
-					}
-				}
-			}
-		}
-		if(fs::exists(infopath))
-		{
-			std::error_code ec;
-			fs::remove(infopath, ec);
-		}
-		if(!unfinished_qitems_data.empty())
-			std::ofstream {infopath} << unfinished_qitems_data;
+		nlohmann::json data;
+		bottom.to_json(data, include_output);
+		const auto &status {columns[2]};
+		const bool idle {status == "skip" || status == "error" || status.starts_with("stopped")};
+		data["columns"] = {
+			{"website", columns[0]}, {"title", columns[1]}, {"status", idle ? status : "queued"},
+			{"eta", idle ? columns[3] : "---"}, {"format", columns[4]},
+			{"format_note", columns[5]}, {"ext", columns[6]}, {"fsize", columns[7]}
+		};
+		if(!queue_store().save_data(nana::to_utf8(bottom.url), std::move(data)))
+			queue_write_failed = true;
 	}
-	else fm_loading(true);
+	catch(const nlohmann::json::exception &)
+	{
+		queue_write_failed = true;
+	}
+}
+
+
+bool GUI::queue_save_data()
+{
+	for(size_t cat {0}; cat < lbq.size_categ(); cat++)
+		for(auto item : lbq.at(cat))
+		{
+			const auto status {item.text(3)};
+			if(status == "done")
+				continue;
+			auto &bottom {bottoms.at(item.value<lbqval_t>())};
+			if(bottom.queue_info_ready && !bottom.started && !bottom.dl_thread.joinable())
+				queue_save_item(bottom, {item.text(1), item.text(2), status, item.text(4),
+					item.text(5), item.text(6), item.text(7), item.text(8)}, true);
+		}
+	return queue_save();
 }
 
 
