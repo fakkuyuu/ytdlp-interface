@@ -11,6 +11,7 @@
 #include <string_view>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include "json.hpp"
 
@@ -37,7 +38,48 @@ namespace queue_storage
 		return first_error;
 	}
 
-	inline bool write_json(const fs::path &path, const json &data, int indent = -1)
+	// A queue item can contain arbitrary bytes in subprocess output or text
+	// supplied by the UI. Keep those bytes intact across restarts.
+	inline std::string dump_item(const json &record)
+	{
+		try { return record.dump(); }
+		catch(const json::type_error &e)
+		{
+			if(e.id != 316) throw;
+		}
+
+		static constexpr char digits[] = "0123456789abcdef";
+		auto bytes = json::to_msgpack(record);
+		std::string hex;
+		hex.reserve(bytes.size() * 2);
+		for(auto byte : bytes)
+		{
+			hex += digits[byte >> 4];
+			hex += digits[byte & 15];
+		}
+		return json{{"msgpack_hex", std::move(hex)}}.dump();
+	}
+
+	inline json unpack_item(json record)
+	{
+		if(!record.contains("msgpack_hex")) return record;
+		const auto &field = record.at("msgpack_hex");
+		if(!field.is_string()) return {};
+		const auto &hex = field.get_ref<const std::string &>();
+		if(hex.size() % 2) return {};
+		constexpr std::string_view digits = "0123456789abcdef";
+		std::vector<std::uint8_t> bytes;
+		bytes.reserve(hex.size() / 2);
+		for(std::size_t i = 0; i < hex.size(); i += 2)
+		{
+			auto hi = digits.find(hex[i]), lo = digits.find(hex[i + 1]);
+			if(hi == digits.npos || lo == digits.npos) return {};
+			bytes.push_back(static_cast<std::uint8_t>(hi * 16 + lo));
+		}
+		return json::from_msgpack(bytes, true, false);
+	}
+
+	inline bool write_json(const fs::path &path, const json &data, int indent = -1, bool item = false)
 	{
 		auto temporary = path;
 		temporary += ".tmp";
@@ -45,7 +87,11 @@ namespace queue_storage
 		std::ofstream file {temporary, std::ios::binary | std::ios::trunc};
 		if(!file) return report(temporary, "Opening temporary file, errno " + std::to_string(errno));
 		std::string failure;
-		try { file << std::setw(indent > 0 ? indent : 0) << data; }
+		try
+		{
+			if(item) file << dump_item(data);
+			else file << std::setw(indent > 0 ? indent : 0) << data;
+		}
 		catch(const json::exception &e) { failure = e.what(); }
 		file.close();
 		if(failure.empty() && !file) failure = "Writing temporary file, errno " + std::to_string(errno);
@@ -88,12 +134,12 @@ namespace queue_storage
 		fs::path data_path(std::string_view url) const { return directory / (key(url) + ".json"); }
 		fs::path done_path(std::string_view url) const { return directory / (key(url) + ".done"); }
 
-		bool write(const fs::path &path, const json &record) const
+		bool write(const fs::path &path, const json &record, bool item = false) const
 		{
 			std::error_code ec;
 			fs::create_directories(directory, ec);
 			if(ec) return report(directory, "Creating directory, system error " + std::to_string(ec.value()));
-			return write_json(path, record);
+			return write_json(path, record, -1, item);
 		}
 
 	public:
@@ -107,7 +153,7 @@ namespace queue_storage
 
 		json read_data(const std::string &url) const
 		{
-			auto record = read_json(data_path(url));
+			auto record = unpack_item(read_json(data_path(url)));
 			if(record.is_object() && record.contains("url") && record["url"] == url && record.contains("data"))
 				return std::move(record["data"]);
 			return {};
@@ -115,7 +161,7 @@ namespace queue_storage
 
 		bool save_data(const std::string &url, json data) const
 		{
-			return write(data_path(url), {{"url", url}, {"data", std::move(data)}});
+			return write(data_path(url), {{"url", url}, {"data", std::move(data)}}, true);
 		}
 
 		bool mark_done(const std::string &url) const { return write(done_path(url), url); }
