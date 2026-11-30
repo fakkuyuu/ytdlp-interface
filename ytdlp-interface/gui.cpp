@@ -2,6 +2,7 @@
 #include "icons.hpp"
 
 #include <regex>
+#include <set>
 #include <codecvt>
 #include <algorithm>
 #include <nana/system/platform.hpp>
