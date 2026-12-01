@@ -14,6 +14,36 @@
 #pragma warning (disable: 4244)
 #pragma comment(lib, "winhttp.lib")
 
+// yt-dlp uses UTF-8, but an external tool can still write malformed bytes.
+static void sanitize_log_utf8(std::string &text)
+{
+	for(std::size_t i = 0; i < text.size();)
+	{
+		const auto lead = static_cast<unsigned char>(text[i]);
+		if(lead < 0x80) { ++i; continue; }
+
+		std::size_t width = 0;
+		if(lead >= 0xC2 && lead <= 0xDF) width = 2;
+		else if(lead >= 0xE0 && lead <= 0xEF) width = 3;
+		else if(lead >= 0xF0 && lead <= 0xF4) width = 4;
+
+		if(width && width <= text.size() - i)
+		{
+			const auto second = static_cast<unsigned char>(text[i + 1]);
+			// Exclude overlong encodings, UTF-16 surrogates, and values above U+10FFFF.
+			bool valid = !(lead == 0xE0 && second < 0xA0) &&
+				!(lead == 0xED && second > 0x9F) &&
+				!(lead == 0xF0 && second < 0x90) &&
+				!(lead == 0xF4 && second > 0x8F);
+			for(std::size_t n = 1; valid && n < width; ++n)
+				valid = (static_cast<unsigned char>(text[i + n]) & 0xC0) == 0x80;
+			if(valid) { i += width; continue; }
+		}
+
+		text[i++] = '?';
+	}
+}
+
 logger g_log;
 bool g_exiting;
 
@@ -212,9 +242,7 @@ std::string util::run_piped_process
 				if(end == std::string::npos) continue;
 				std::string strbuf = pending_line.substr(0, end + 1), line;
 				pending_line.erase(0, end + 1);
-				if(!nana::is_utf8(strbuf))
-					for(char &c : strbuf)
-						if(static_cast<unsigned char>(c) >= 128) c = '?';
+				sanitize_log_utf8(strbuf);
 				if(strbuf.find("Writing video subtitles") != std::string::npos) subs = true;
 				size_t lnstart {0}, lnend {0};
 				do
