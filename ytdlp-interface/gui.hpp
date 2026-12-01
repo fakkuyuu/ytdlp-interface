@@ -64,7 +64,6 @@ private:
 	const unsigned MINW {900}, MINH {700}; // min client area size
 	std::wstring last_selected;
 	std::unordered_set<std::wstring> completed_to_clear;
-	std::atomic_uint queue_workers {0};
 	bool clearing_completed {false}, queue_menu_open {false};
 	void clear_completed_items();
 	nana::timer tmsg, tqueue, t_load_qitem_data, t_url_flash;

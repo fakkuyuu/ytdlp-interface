@@ -1,4 +1,5 @@
 ﻿#include "gui.hpp"
+#include "queue_access.hpp"
 #include <codecvt>
 #include <nana/gui/filebox.hpp>
 
@@ -534,16 +535,15 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 					taskbar_overall_progress();
 				}).checked(item.checked());
 
-			if(lbq.at(item.pos().cat).size() > 1)
-			{
-				m.append_splitter();
-				if(!completed.empty())
+			const bool multiple_items = lbq.at(item.pos().cat).size() > 1;
+			if(multiple_items || !completed.empty()) m.append_splitter();
+			if(!completed.empty())
+				m.append("Clear completed", [this, completed](menu::item_proxy)
 				{
-					m.append("Clear completed", [this, completed](menu::item_proxy)
-					{
-						completed_to_clear.insert(completed.begin(), completed.end());
-					});
-				}
+					completed_to_clear.insert(completed.begin(), completed.end());
+				});
+			if(multiple_items)
+			{
 				if(!startable.empty())
 				{
 					m.append("Start all", [&](menu::item_proxy)
@@ -970,11 +970,35 @@ void GUI::restore_removed_items()
 
 void GUI::clear_completed_items()
 {
-	if(completed_to_clear.empty() || queue_workers || thr_queue_remove.joinable() || thr_menu_start_stop.joinable() || clearing_completed || queue_menu_open)
+	if(completed_to_clear.empty() || thr_queue_remove.joinable() || thr_menu_start_stop.joinable() || clearing_completed || queue_menu_open)
 		return;
+	std::unique_lock access {queue_access::mutex, std::try_to_lock};
+	if(!access.owns_lock()) return;
+
+	// A worker may still be starting, waiting on yt-dlp, or finishing. Never
+	// join a running thread on the UI thread: it may need to send a UI message.
+	auto running = [](std::thread &thread)
+	{
+		return thread.joinable() && WaitForSingleObject(thread.native_handle(), 0) != WAIT_OBJECT_0;
+	};
+	std::unordered_set<std::wstring> requests;
+	for(auto it = completed_to_clear.begin(); it != completed_to_clear.end();)
+	{
+		const auto item = lbq.item_from_value(*it);
+		if(item != lbq.empty_item && item.text(3) == "done")
+		{
+			auto &bottom = bottoms.at(*it);
+			if(running(bottom.info_thread) || running(bottom.dl_thread))
+			{
+				++it;
+				continue;
+			}
+			requests.insert(*it);
+		}
+		it = completed_to_clear.erase(it);
+	}
+	if(requests.empty()) return;
 	clearing_completed = true;
-	auto requests = std::move(completed_to_clear);
-	completed_to_clear.clear();
 	std::wstring survivor;
 	for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
 		for(auto item : lbq.at(cat))

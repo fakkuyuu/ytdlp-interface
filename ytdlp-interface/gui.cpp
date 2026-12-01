@@ -1,4 +1,5 @@
 ﻿#include "gui.hpp"
+#include "queue_access.hpp"
 #include "icons.hpp"
 
 #include <regex>
@@ -49,12 +50,6 @@ namespace
 		else if(estimate_from_rate) bytes = duration * positive_value(info, "tbr") * 125;
 		return format(bytes, true);
 	}
-
-	struct queue_worker_exit
-	{
-		std::atomic_uint &count;
-		~queue_worker_exit() { --count; }
-	};
 }
 
 settings_t GUI::conf;
@@ -725,10 +720,9 @@ bool GUI::process_queue_item(std::wstring url)
 			queue_save_item(bottom, {item.text(1), item.text(2), "queued", "---",
 				item.text(5), item.text(6), item.text(7), item.text(8)});
 
-		++queue_workers;
 		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url, expected_files, collection]
 		{
-			queue_worker_exit finished {queue_workers};
+			queue_access::worker access;
 			working = true;
 			auto ca {tbpipe.colored_area_access()};
 			bool ca_change {false};
@@ -1125,16 +1119,18 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 		if(has_data)
 			++loading_cached_items;
 
-		++queue_workers;
 		bottom.info_thread = std::thread([&, url, has_data]
 		{
-			queue_worker_exit finished {queue_workers};
+			queue_access::worker access;
 			total_info_threads++;
 			bottom.info_thread_id = GetCurrentThreadId();
 
 			while(active_info_threads >= (has_data ? number_of_processors : conf.max_data_threads))
 			{
-				Sleep(100);
+				{
+					queue_access::idle_wait idle;
+					Sleep(100);
+				}
 				if(!bottom.working_info)
 				{
 					if(has_data)
