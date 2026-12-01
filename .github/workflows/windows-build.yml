@@ -23,6 +23,11 @@ jobs:
           foreach ($sln in @("bit7z/bit7z.sln", "libpng/libpng.sln", "nana/build/vc2022/nana.sln", "ytdlp-interface/ytdlp-interface.sln")) {
             msbuild $sln /m:4 /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
           }
+      - name: Verify queue column sorting on Windows
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 tests\queue_columns.cpp /Fe:queue-columns-test.exe && queue-columns-test.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: ytdlp-interface-windows-x64

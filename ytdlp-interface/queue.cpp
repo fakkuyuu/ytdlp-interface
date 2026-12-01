@@ -1,5 +1,6 @@
 ﻿#include "gui.hpp"
 #include "queue_access.hpp"
+#include "queue_columns.hpp"
 #include <codecvt>
 #include <nana/gui/filebox.hpp>
 
@@ -10,9 +11,8 @@ void GUI::queue_make_listbox()
 	using namespace util;
 	using ::widgets::theme;
 
-	lbq.sortable(false);
+	lbq.sortable(true);
 	lbq.hilight_checked(true);
-	lbq.column_movable(false);
 	lbq.typeface(paint::font_info {"Calibri", 12});
 	lbq.scheme().item_height_ex = 8;
 	lbq.append_header("#", scale(30));
@@ -24,8 +24,28 @@ void GUI::queue_make_listbox()
 	lbq.append_header("Format note", scale(150));
 	lbq.append_header("Ext", scale(60));
 	lbq.append_header("Filesize", scale(100));
-	lbq.column_movable(false);
-	lbq.column_resizable(false);
+	lbq.append_header("Channel", scale(180));
+	lbq.append_header("Upload date", scale(110));
+	lbq.append_header("Date added", scale(150));
+	lbq.column_movable(true);
+	lbq.column_resizable(true);
+	auto order = conf.column_order;
+	std::sort(order.begin(), order.end());
+	bool valid_order = order.size() == lbq.column_size();
+	for(size_t i = 0; valid_order && i < order.size(); ++i) valid_order = order[i] == i;
+	for(size_t i = 0; i < lbq.column_size(); ++i)
+	{
+		if(valid_order) lbq.move_column(conf.column_order[i], i);
+		if(conf.column_widths.size() == lbq.column_size())
+			lbq.column_at(i).width(scale(std::clamp(conf.column_widths[i], 16u, 8192u)));
+		lbq.set_sort_compare(i, [i](const std::string &a, std::any *, const std::string &b, std::any *, bool reverse)
+		{
+			return queue_columns::less(i,a,b,reverse);
+		});
+	}
+	lbq.column_at(9).visible(conf.col_channel);
+	lbq.column_at(10).visible(conf.col_uploaded);
+	lbq.column_at(11).visible(conf.col_added);
 	lbq.column_at(4).visible(conf.col_eta);
 	lbq.column_at(5).visible(conf.col_format);
 	lbq.column_at(6).visible(conf.col_format_note);
@@ -41,7 +61,7 @@ void GUI::queue_make_listbox()
 		if(arg.is_left_button())
 		{
 			const auto hovered {lbq.cast(point(arg.pos.x, arg.pos.y))};
-			if(!hovered.is_category())
+			if(!hovered.empty() && !hovered.is_category())
 			{
 				show_output();
 				lbq_can_drag = false;
@@ -66,7 +86,7 @@ void GUI::queue_make_listbox()
 			}
 			else
 			{
-				auto hovitem {lbq.at(hovered)};
+				auto hovitem {lbq.at(lbq.index_cast(hovered, true))};
 				auto url {hovitem.value<lbqval_t>().url};
 				if(arg.button == mouse::left_button && !arg.ctrl && !arg.shift && url != qurl)
 				{
@@ -122,7 +142,7 @@ void GUI::queue_make_listbox()
 	lbq.events().mouse_move([this](const arg_mouse &arg)
 	{
 		const auto hovered {lbq.cast({arg.pos.x, arg.pos.y})};
-		if(!arg.is_left_button() || !lbq_can_drag || last_selected.empty()) return;
+		if(lbq.sort_col() != nana::npos || !arg.is_left_button() || !lbq_can_drag || last_selected.empty()) return;
 		auto anchor = lbq.item_from_value(last_selected);
 		if(anchor == lbq.empty_item || hovered.cat != anchor.pos().cat) return;
 		dragging = true;
@@ -148,15 +168,8 @@ void GUI::queue_make_listbox()
 			const auto selected {selection[0]};
 			if(hovered.item != npos && hovered.item != selected.item)
 			{
-				std::string seltext0 {lb.at(selected.item).text(0)},
-					seltext1 {lb.at(selected.item).text(1)},
-					seltext2 {lb.at(selected.item).text(2)},
-					seltext3 {lb.at(selected.item).text(3)},
-					seltext4 {lb.at(selected.item).text(4)},
-					seltext5 {lb.at(selected.item).text(5)},
-					seltext6 {lb.at(selected.item).text(6)},
-					seltext7 {lb.at(selected.item).text(7)},
-					seltext8 {lb.at(selected.item).text(8)};
+				qline_t saved;
+				for(size_t i = 0; i < saved.size(); ++i) saved[i] = lb.at(selected.item).text(i+1);
 
 				lbqval_t selval {lb.at(selected.item).value<lbqval_t>()};
 				std::string sel_favicon_url {lbq.favicon_url_from_value(selval)};
@@ -172,14 +185,7 @@ void GUI::queue_make_listbox()
 						auto item {lb.at(n)}, prev_item {lb.at(n - 1)};
 						const auto &val {prev_item.value<lbqval_t>()};
 						item.value(val);
-						item.text(1, prev_item.text(1));
-						item.text(2, prev_item.text(2));
-						item.text(3, prev_item.text(3));
-						item.text(4, prev_item.text(4));
-						item.text(5, prev_item.text(5));
-						item.text(6, prev_item.text(6));
-						item.text(7, prev_item.text(7));
-						item.text(8, prev_item.text(8));
+						for(size_t i = 1; i < lbq.column_size(); ++i) item.text(i, prev_item.text(i));
 						item.check(prev_item.checked());
 						if(!conf.common_dl_options)
 							gpopt.caption("Download options for queue item #" + item.text(0));
@@ -216,14 +222,7 @@ void GUI::queue_make_listbox()
 						auto item {lb.at(n)}, next_item {lb.at(n + 1)};
 						const auto &val {next_item.value<lbqval_t>()};
 						item.value(val);
-						item.text(1, next_item.text(1));
-						item.text(2, next_item.text(2));
-						item.text(3, next_item.text(3));
-						item.text(4, next_item.text(4));
-						item.text(5, next_item.text(5));
-						item.text(6, next_item.text(6));
-						item.text(7, next_item.text(7));
-						item.text(8, next_item.text(8));
+						for(size_t i = 1; i < lbq.column_size(); ++i) item.text(i, next_item.text(i));
 						item.check(next_item.checked());
 						if(!conf.common_dl_options)
 							gpopt.caption("Download options for queue item #" + item.text(0));
@@ -256,14 +255,7 @@ void GUI::queue_make_listbox()
 				}
 				hovitem.value(selval);
 				hovitem.check(selcheck);
-				hovitem.text(1, seltext1);
-				hovitem.text(2, seltext2);
-				hovitem.text(3, seltext3);
-				hovitem.text(4, seltext4);
-				hovitem.text(5, seltext5);
-				hovitem.text(6, seltext6);
-				hovitem.text(7, seltext7);
-				hovitem.text(8, seltext8);
+				for(size_t i = 0; i < saved.size(); ++i) hovitem.text(i+1, saved[i]);
 				hovitem.select(true);
 				hovitem.fgcolor(dragging_color);
 				if(!conf.common_dl_options)
@@ -288,6 +280,7 @@ void GUI::queue_make_listbox()
 
 	lbq.events().mouse_up([this](const arg_mouse &arg)
 	{
+		if(arg.is_left_button() && arg.pos.y <= util::scale(30)) save_queue = true;
 		if(arg.is_left_button() && dragging)
 			dragstop_fn();
 		else if(arg.button == mouse::right_button)
@@ -835,6 +828,8 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 		adjust_lbq_headers();
 	};
 
+	if(lbq.sort_col() != nana::npos)
+		m.append("Restore queue order", [this](menu::item_proxy) { lbq.sort_col(0, false); lbq.unsort(); lbq.refresh_window(); });
 	make_columns_menu(m.create_sub_menu(m.append("Extra columns").index()));
 	auto m2 {m.create_sub_menu(m.append("Website column").index())};
 
@@ -1097,11 +1092,8 @@ void GUI::show_history_preview(size_t side)
 	std::string summary, tooltip;
 	if(!titles.empty())
 	{
-		const auto verb = nana::to_utf8(history_erases[side] ?
-			(side ? L"\u3092\u518d\u524a\u9664" : L"\u306e\u8ffd\u52a0\u3092\u53d6\u308a\u6d88\u3059") : (side ? L"\u3092\u518d\u8ffd\u52a0" : L"\u3092\u5fa9\u5143"));
-		std::string suffix = nana::to_utf8(L"\u300d");
-		if(titles.size() > 1) suffix += nana::to_utf8(L"\u307b\u304b") + std::to_string(titles.size()-1) + nana::to_utf8(L"\u4ef6");
-		suffix += verb;
+		const std::string verb = history_erases[side] ? (side ? "Remove again: " : "Remove: ") : (side ? "Add again: " : "Restore: ");
+		const std::string suffix = titles.size() > 1 ? " + " + std::to_string(titles.size()-1) + " more" : "";
 		for(const auto &[url, title] : titles)
 		{
 			const auto &name = title.empty() || title == "..." || title == "---" ? url : title;
@@ -1112,7 +1104,7 @@ void GUI::show_history_preview(size_t side)
 			{
 				nana::paint::graphics g {{1, 1}};
 				g.typeface(preview.typeface());
-				const auto prefix = nana::to_utf8(L"\u300c");
+				const auto &prefix = verb;
 				const auto ellipsis = nana::to_utf8(L"\u2026");
 				const auto width = preview.size().width;
 				std::string short_name;
@@ -1202,7 +1194,9 @@ void GUI::apply_removal_history()
 				const auto url = entry.at("url").get<std::string>();
 				const auto wide = nana::to_wstring(url);
 				if(lbq.item_from_value(wide) != lbq.empty_item) continue;
-				auto cols = entry.at("columns").get<qline_t>();
+				qline_t cols {};
+				const auto &saved = entry.at("columns");
+				for(size_t i = 0; i < std::min(cols.size(), saved.size()); ++i) cols[i] = saved.at(i).get<std::string>();
 				const auto &data = entry.at("data");
 				const bool done = cols[2] == "done" || store.is_done(url);
 				if(done && !store.mark_done(url)) throw std::runtime_error("Could not save completion record");
@@ -1230,10 +1224,15 @@ void GUI::apply_removal_history()
 				auto &bottom = bottoms.add(wide);
 				if(data.is_object()) bottom.from_json(data);
 				bottom.queue_info_ready = !bottom.vidinfo.empty() || !bottom.playlist_info.empty();
+				const auto &info = bottom.playlist_info.empty() ? bottom.vidinfo : bottom.playlist_info;
+				if(cols[8].empty() || cols[8] == "---") cols[8] = queue_columns::channel(info);
+				if(cols[9].empty() || cols[9] == "---") cols[9] = queue_columns::upload_date(info);
+				if(cols[10].empty()) cols[10] = "---";
 				if(done) cols[2] = "done";
 				else if(cols[2] != "skip" && cols[2] != "error" && !cols[2].starts_with("stopped")) cols[2] = "queued";
 				for(size_t i = 0; i < cols.size(); ++i) item.text(i + 1, cols[i]);
 				item.check(cols[2] == "skip");
+				item.fgcolor(item.checked() ? ::widgets::theme::list_check_highlight_fg : lbq.fgcolor());
 				if(done) restored_completed.insert(wide);
 				else if(!bottom.queue_info_ready) add_url(wide, true, false, cat, true);
 				restored.push_back(url);
@@ -1499,6 +1498,20 @@ void GUI::make_columns_menu(nana::menu *m)
 
 	if(m)
 	{
+		auto extra = [this, m](const char *label, unsigned col, bool &visible)
+		{
+			m->append(label, [this, col, &visible](menu::item_proxy ip)
+			{
+				visible = !visible;
+				ip.checked(visible);
+				lbq.column_at(col).visible(visible);
+				save_queue = true;
+			}).checked(visible);
+		};
+		extra("Channel", 9, conf.col_channel);
+		extra("Upload date", 10, conf.col_uploaded);
+		extra("Date added", 11, conf.col_added);
+		m->append_splitter();
 		m->append("ETA", [this](menu::item_proxy ip)
 		{
 			conf.col_eta = !conf.col_eta;
@@ -1623,6 +1636,14 @@ bool GUI::queue_save()
 	if(!queue_loaded || !fn_write_conf)
 		return true;
 
+	conf.column_order.clear();
+	conf.column_widths.clear();
+	for(size_t i = 0; i < lbq.column_size(); ++i)
+	{
+		conf.column_order.push_back(static_cast<unsigned>(lbq.column_at(i, true).position(false)));
+		conf.column_widths.push_back(MulDiv(lbq.column_at(i).width(), 96, nana::API::screen_dpi(true)));
+	}
+	conf.queue_added_dates.clear();
 	conf.unfinished_queue_items.clear();
 	for(size_t cat {0}; cat < lbq.size_categ(); cat++)
 	{
@@ -1632,7 +1653,12 @@ bool GUI::queue_save()
 		{
 			const auto status {item.text(3)};
 			if(status != "done")
-				urls.push_back(nana::to_utf8(item.value<lbqval_t>().url));
+			{
+				auto url = nana::to_utf8(item.value<lbqval_t>().url);
+				auto date = item.text(11);
+				if(!date.empty() && date != "---") conf.queue_added_dates[url] = date;
+				urls.push_back(std::move(url));
+			}
 		}
 		if(!urls.empty())
 			conf.unfinished_queue_items.emplace_back(icat.text(), std::move(urls));

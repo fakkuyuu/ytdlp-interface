@@ -1,4 +1,4 @@
-﻿#include "widgets.hpp"
+﻿#include "gui.hpp"
 #include "util.hpp"
 #include <codecvt>
 #include <Windows.h>
@@ -446,7 +446,7 @@ void widgets::Listbox::set_line_text(std::wstring url, qline_t text, bool post)
 		auto item {item_from_value(url)};
 		if(item != empty_item)
 		{
-			for(int n{0}; n<8; n++)
+			for(size_t n = 0; n < text.size(); ++n)
 				if(!text[n].empty())
 					item.text(n+1, text[n]);
 		}
@@ -1560,16 +1560,7 @@ void inline_widget::set(const value_type &value)
 				auto pimg {lb->at(pos_).value<lbqval_t>().pimg};
 				if(pimg) pic.load(*pimg);
 			}
-			if(lb->column_at(1).visible())
-			{
-				const auto w {lb->column_at(1).width()};
-				if(w == util::scale(30))
-					conf = 1;
-				else if(w == util::scale(130))
-					conf = 3;
-				else conf = 2;
-			}
-			else conf = 0;
+			conf = GUI::conf.col_site_icon + 2 * GUI::conf.col_site_text;
 			if(conf > 1)
 				text.show();
 			else text.hide();

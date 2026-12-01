@@ -716,6 +716,12 @@ void settings_t::to_json(nlohmann::json &j) const
 	for(auto &path : outpaths)
 		j["outpaths"].push_back(to_utf8(path));
 	j["get_releases_at_startup"] = get_releases_at_startup;
+	j["queue_added_dates"] = queue_added_dates;
+	j["queue_columns"]["order"] = column_order;
+	j["queue_columns"]["widths"] = column_widths;
+	j["queue_columns"]["channel"] = col_channel;
+	j["queue_columns"]["upload_date"] = col_uploaded;
+	j["queue_columns"]["date_added"] = col_added;
 	j["queue_columns"]["eta"] = col_eta;
 	j["queue_columns"]["format"] = col_format;
 	j["queue_columns"]["format_note"] = col_format_note;
@@ -874,6 +880,24 @@ void settings_t::from_json(const nlohmann::json &j)
 		if(j["window"].contains("dpi"))
 			dpi = j["window"]["dpi"];
 		else dpi = nana::api::screen_dpi(true);
+	}
+	if(j.contains("queue_added_dates") && j["queue_added_dates"].is_object())
+		for(auto &[url, date] : j["queue_added_dates"].items())
+			if(date.is_string()) queue_added_dates[url] = date.get<std::string>();
+	if(j.contains("queue_columns") && j["queue_columns"].is_object())
+	{
+		const auto &columns = j["queue_columns"];
+		col_channel = columns.value("channel", false);
+		col_uploaded = columns.value("upload_date", false);
+		col_added = columns.value("date_added", false);
+		auto load_values = [&](const char *key, std::vector<unsigned> &out)
+		{
+			if(columns.contains(key) && columns[key].is_array() && columns[key].size() == 12 &&
+				std::all_of(columns[key].begin(), columns[key].end(), [](const auto &v) { return v.is_number_unsigned(); }))
+				out = columns[key].get<std::vector<unsigned>>();
+		};
+		load_values("order", column_order);
+		load_values("widths", column_widths);
 	}
 	if(j.contains("get_releases_at_startup")) // v2.0
 	{

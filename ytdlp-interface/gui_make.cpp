@@ -37,8 +37,8 @@ void GUI::make_form()
 	plc_queue["redo_button"] << redo_button;
 	plc_queue["undo_preview"] << undo_preview;
 	plc_queue["redo_preview"] << redo_preview;
-	undo_button.caption(L"\u5143\u306b\u623b\u3059");
-	redo_button.caption(L"\u3084\u308a\u76f4\u3059");
+	undo_button.caption("Undo");
+	redo_button.caption("Redo");
 	undo_preview.text_align(align::left, align_v::center);
 	redo_preview.text_align(align::left, align_v::center);
 	undo_preview.events().resized([this] { show_history_preview(0); });
@@ -1246,7 +1246,11 @@ void GUI::make_message_handlers()
 		if((*ptext)[2] == "skip")
 		{
 			auto item {lbq.item_from_value(*purl)};
-			if(item != lbq.empty_item) item.check(true);
+			if(item != lbq.empty_item)
+			{
+				item.check(true);
+				item.fgcolor(::widgets::theme::list_check_highlight_fg);
+			}
 		}
 		delete purl;
 		delete ptext;

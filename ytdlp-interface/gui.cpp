@@ -1,5 +1,6 @@
 ﻿#include "gui.hpp"
 #include "queue_access.hpp"
+#include "queue_columns.hpp"
 #include "icons.hpp"
 
 #include <regex>
@@ -1099,11 +1100,17 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 		auto &bottom {bottoms.add(url)};
 		if(!refresh)
 		{
+			const auto key = to_utf8(url);
+			if(!restoring) conf.queue_added_dates[key] = queue_columns::now();
+			const auto date = conf.queue_added_dates.find(key);
+			const std::string added = date == conf.queue_added_dates.end() ? "---" : date->second;
+			lbq.item_from_value(url).text(11, added);
 			if(!restoring && !queue_store().reset(to_utf8(url)))
 				queue_write_failed = true;
 			if(!restoring)
 			{
 				qline_t cols {"...", "...", "queued", "...", "...", "...", "...", "..."};
+				cols[10] = added;
 				nlohmann::json entry {{"url", to_utf8(url)}, {"category", cat ? lbq.at(cat).text() : ""},
 					{"category_index", cat}, {"position", lbq.at(cat).size() - 1}, {"columns", cols}, {"data", nullptr}};
 				if(batch) batch->push_back(std::move(entry));
@@ -1203,7 +1210,8 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 						auto fsize {columns.value("fsize", std::string {"---"})};
 						if((fsize.empty() || fsize == "---" || fsize == "...") && !bottom.use_strfmt && bottom.playlist_info.empty())
 							fsize = queue_filesize(bottom.vidinfo);
-						lbq.set_line_text(url, {website, media_title, status, eta, format, format_note, ext, fsize}, false);
+						lbq.set_line_text(url, {website, media_title, status, eta, format, format_note, ext, fsize, queue_columns::channel(bottom.playlist_info.empty() ? bottom.vidinfo : bottom.playlist_info),
+							queue_columns::upload_date(bottom.playlist_info.empty() ? bottom.vidinfo : bottom.playlist_info)}, false);
 					}
 					bottom.queue_info_ready = true;
 					restored = true;
@@ -1725,9 +1733,11 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 
 							if(!g_exiting)
 							{
-								queue_save_item(bottom, {media_website, media_title, "queued", eta, format_id, format_note, ext, filesize});
+								const auto &row_info = bottom.playlist_info.empty() ? bottom.vidinfo : bottom.playlist_info;
+								auto channel = queue_columns::channel(row_info), uploaded = queue_columns::upload_date(row_info);
+								queue_save_item(bottom, {media_website, media_title, "queued", eta, format_id, format_note, ext, filesize, channel, uploaded});
 								bottom.queue_info_ready = !bottom.vidinfo.empty() || !bottom.playlist_info.empty();
-								lbq.set_line_text(url, {media_website, media_title, "", eta, format_id, format_note, ext, filesize});
+								lbq.set_line_text(url, {media_website, media_title, "", eta, format_id, format_note, ext, filesize, channel, uploaded});
 
 								if(bottom.vidinfo_contains("id"))
 								{
@@ -2427,7 +2437,7 @@ unsigned GUI::start_next_urls(std::wstring current_url)
 		{
 			std::vector<drawerbase::listbox::index_pair> preceding_startables;
 			auto current_item {lbq.item_from_value(current_url)};
-			auto current_pos {current_item != lbq.empty_item ? current_item.to_display() : index_pair{}};
+			auto current_pos {current_item != lbq.empty_item ? current_item.pos() : index_pair{}};
 			for(size_t cat {0}; cat < lbq.size_categ() && items_currently_downloading < conf.max_concurrent_downloads; cat++)
 			{
 				for(auto &item : lbq.at(cat))
@@ -2489,43 +2499,8 @@ void GUI::adjust_lbq_headers()
 
 	if(std::this_thread::get_id() == main_thread_id)
 	{
-		std::vector<size_t> cat_sizes {lbq.size_categ(), 0};
-		for(int catidx {0}; catidx < lbq.size_categ(); catidx++)
-			cat_sizes.push_back(lbq.at(catidx).size());
-		auto it {std::max_element(cat_sizes.begin(), cat_sizes.end())};
-		int largest_cat_size {0};
-		if(it != cat_sizes.end())
-			largest_cat_size = *it;
-
-		nana::label l {*this};
-		l.typeface(lbq.typeface());
-		l.caption(std::to_string(largest_cat_size));
-		const auto minw {l.measure(0).width};
-		const auto padding {scale(14)};
-		int col_zero_size {std::max(static_cast<int>(minw) + padding, scale(30))};
-
-		auto zero {col_zero_size},
-			one {scale(20 + !conf.col_site_text * 10) * conf.col_site_icon + scale(110) * conf.col_site_text},
-			three {scale(116)},
-			four {scale(80) * lbq.column_at(4).visible() + scale(16) * lbq_has_scrollbar()},
-			five {scale(130) * lbq.column_at(5).visible()},
-			six {scale(150) * lbq.column_at(6).visible()},
-			seven {scale(60) * lbq.column_at(7).visible()},
-			eight {scale(100) * lbq.column_at(8).visible()};
-
-		lbq.column_at(0).width(zero);
-
-		if(conf.col_site_icon || conf.col_site_text)
-		{
-			lbq.column_at(1).width(one);
-			lbq.column_at(1).text(conf.col_site_text ? "Website" : "");
-			if(!lbq.column_at(1).visible())
-				lbq.column_at(1).visible(true);
-		}
-		else lbq.column_at(1).visible(false);
-
-		const auto two_computed {lbq.size().width - (zero + one + three + four + five + six + seven + eight) - scale(9)};
-		lbq.column_at(2).width(two_computed);
+		lbq.column_at(1).text(conf.col_site_text ? "Website" : "");
+		lbq.column_at(1).visible(conf.col_site_text || conf.col_site_icon);
 	}
 	else PostMessage(hwnd, WM_LBQ_HEADERS, 0, 0);
 }
