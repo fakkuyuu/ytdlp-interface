@@ -1097,7 +1097,7 @@ void GUI::apply_removal_history()
 				auto pos = std::min(entry.at("position").get<size_t>(), lbq.at(cat).size());
 				auto number = std::to_string(pos + 1);
 				if(pos == lbq.at(cat).size()) lbq.at(cat).append({number});
-				else lbq.insert_item({cat, pos}, number);
+				else lbq.insert_item(nana::listbox::index_pair {cat, pos}, number);
 				auto item = lbq.at(cat).at(pos);
 				item.value(lbqval_t {wide, nullptr});
 				auto &bottom = bottoms.add(wide);
