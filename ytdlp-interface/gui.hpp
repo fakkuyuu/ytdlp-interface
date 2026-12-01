@@ -296,6 +296,8 @@ private:
 	void restore_removed_items();
 	void queue_remove_items(const nana::listbox::index_pairs &items);
 	void queue_make_listbox();
+	std::vector<std::wstring> selected_queue_urls();
+	void copy_queue_urls(const std::vector<std::wstring> &urls);
 	std::wstring queue_pop_menu(int x, int y);
 
 	void make_columns_menu(nana::menu *m = nullptr);

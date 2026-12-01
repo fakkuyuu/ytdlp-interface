@@ -675,13 +675,13 @@ void util::set_clipboard_text(HWND hwnd, std::wstring text)
 	{
 		if(EmptyClipboard())
 		{
-			HGLOBAL hmem {GlobalAlloc(GMEM_MOVEABLE, text.size()*2+2)};
+			HGLOBAL hmem {GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t))};
 			if(hmem)
 			{
 				auto ptext {static_cast<wchar_t*>(GlobalLock(hmem))};
 				if(ptext)
 				{
-					wmemcpy(ptext, text.data(), text.size());
+					wmemcpy(ptext, text.c_str(), text.size() + 1);
 					GlobalUnlock(hmem);
 					if(!SetClipboardData(CF_UNICODETEXT, hmem))
 						GlobalFree(hmem);

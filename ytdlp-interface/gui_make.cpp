@@ -932,15 +932,7 @@ void GUI::make_message_handlers()
 				if(queue_panel.visible() && api::focus_window() != com_args && api::focus_window() != tbrate && !qurl.empty())
 				{
 					l_url.update_caption();
-					std::wstring text;
-					const auto sel {lbq.selected()};
-					for(const auto &ipair : sel)
-					{
-						if(!text.empty())
-							text += L'\n';
-						text += lbq.at(ipair).value<lbqval_t>().url;
-					}
-					util::set_clipboard_text(hwnd, text);
+					copy_queue_urls(selected_queue_urls());
 					if(!t_url_flash.started())
 						t_url_flash.start();
 				}

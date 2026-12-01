@@ -311,6 +311,27 @@ void GUI::queue_make_listbox()
 }
 
 
+std::vector<std::wstring> GUI::selected_queue_urls()
+{
+	std::vector<std::wstring> urls;
+	for(const auto &pos : lbq.selected())
+		urls.push_back(lbq.at(pos).value<lbqval_t>().url);
+	return urls;
+}
+
+
+void GUI::copy_queue_urls(const std::vector<std::wstring> &urls)
+{
+	std::wstring text;
+	for(const auto &url : urls)
+	{
+		if(!text.empty()) text += L"\r\n";
+		text += url;
+	}
+	util::set_clipboard_text(hwnd, text);
+}
+
+
 std::wstring GUI::queue_pop_menu(int x, int y)
 {
 	using namespace nana;
@@ -742,6 +763,39 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 			}
 		}
 
+		m.append_splitter();
+	}
+
+	if(!sel.empty())
+	{
+		const auto urls = selected_queue_urls();
+		const bool multiple = urls.size() > 1;
+		m.append(multiple ? "Open URLs" : "Open URL", [this, urls](menu::item_proxy)
+		{
+			if(urls.size() > 1)
+			{
+				const auto prompt = L"Open " + std::to_wstring(urls.size()) + L" URLs in your default browser?";
+				if(MessageBoxW(hwnd, prompt.c_str(), L"Open URLs", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+					return;
+			}
+			size_t failed = 0;
+			for(const auto &url : urls)
+			{
+				// Queue files can also contain non-web inputs. Only dispatch browser links.
+				if((_wcsnicmp(url.c_str(), L"https://", 8) && _wcsnicmp(url.c_str(), L"http://", 7)) ||
+					reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+					++failed;
+			}
+			if(failed)
+			{
+				const auto message = L"Could not open " + std::to_wstring(failed) + L" of the selected URLs.";
+				MessageBoxW(hwnd, message.c_str(), L"Open URL", MB_OK | MB_ICONWARNING);
+			}
+		});
+		m.append(multiple ? "Copy URLs" : "Copy URL", [this, urls](menu::item_proxy)
+		{
+			copy_queue_urls(urls);
+		});
 		m.append_splitter();
 	}
 
