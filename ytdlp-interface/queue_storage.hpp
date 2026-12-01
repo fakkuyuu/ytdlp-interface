@@ -164,6 +164,40 @@ namespace queue_storage
 			return write(data_path(url), {{"url", url}, {"data", std::move(data)}}, true);
 		}
 
+		fs::path removed_path() const { return directory.parent_path() / "last_removed_qitems.json"; }
+
+		bool backup_removed(const std::string &category, const std::vector<std::string> &urls) const
+		{
+			json entries = json::array();
+			for(const auto &url : urls)
+			{
+				if(is_done(url)) continue;
+				json entry {{"url", url}};
+				std::error_code ec;
+				if(fs::exists(data_path(url), ec))
+				{
+					auto data = read_data(url);
+					if(!data.is_object()) return report(data_path(url), "Could not read cached queue item");
+					entry["data"] = std::move(data);
+				}
+				else if(ec) return report(data_path(url), ec.message());
+				entries.push_back(std::move(entry));
+			}
+			if(entries.empty()) return true;
+			return write_json(removed_path(), {{"category", category}, {"entries", std::move(entries)}}, -1, true);
+		}
+
+		json removed_items() const
+		{
+			auto snapshot = unpack_item(read_json(removed_path()));
+			if(!snapshot.contains("category") || !snapshot["category"].is_string() ||
+				!snapshot.contains("entries") || !snapshot["entries"].is_array()) return {};
+			for(const auto &entry : snapshot["entries"])
+				if(!entry.contains("url") || !entry["url"].is_string() ||
+					(entry.contains("data") && !entry["data"].is_object())) return {};
+			return snapshot;
+		}
+
 		bool mark_done(const std::string &url) const { return write(done_path(url), url); }
 		bool is_done(const std::string &url) const { return read_json(done_path(url)) == url; }
 

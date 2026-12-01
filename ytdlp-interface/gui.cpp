@@ -2,6 +2,7 @@
 #include "icons.hpp"
 
 #include <regex>
+#include <cmath>
 #include <set>
 #include <codecvt>
 #include <algorithm>
@@ -11,6 +12,44 @@
 
 namespace
 {
+	double positive_value(const nlohmann::json &info, const char *key)
+	{
+		const auto it = info.find(key);
+		if(it == info.end() || !it->is_number()) return 0;
+		const auto value = it->get<double>();
+		return value > 0 && std::isfinite(value) ? value : 0;
+	}
+
+	std::string queue_filesize(const nlohmann::json &info)
+	{
+		auto format = [](double bytes, bool estimate) -> std::string
+		{
+			if(bytes < 1 || !(bytes < std::ldexp(1.0, 64))) return "---";
+			return (estimate ? "~" : "") + util::int_to_filesize(static_cast<std::uint64_t>(bytes), false);
+		};
+		if(auto bytes = positive_value(info, "filesize")) return format(bytes, false);
+		if(auto bytes = positive_value(info, "filesize_approx")) return format(bytes, true);
+
+		const auto duration = positive_value(info, "duration");
+		const auto live = info.find("is_live");
+		const bool estimate_from_rate = duration && !(live != info.end() && *live == true);
+		const auto streams = info.find("requested_formats");
+		double bytes = 0;
+		if(streams != info.end() && streams->is_array() && !streams->empty())
+		{
+			for(const auto &stream : *streams)
+			{
+				double part = positive_value(stream, "filesize");
+				if(!part) part = positive_value(stream, "filesize_approx");
+				if(!part && estimate_from_rate) part = duration * positive_value(stream, "tbr") * 125;
+				if(!part) return "---";
+				bytes += part;
+			}
+		}
+		else if(estimate_from_rate) bytes = duration * positive_value(info, "tbr") * 125;
+		return format(bytes, true);
+	}
+
 	struct queue_worker_exit
 	{
 		std::atomic_uint &count;
@@ -1156,6 +1195,8 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 						auto format_note {columns.value("format_note", std::string {"---"})};
 						auto ext {columns.value("ext", std::string {"---"})};
 						auto fsize {columns.value("fsize", std::string {"---"})};
+						if((fsize.empty() || fsize == "---" || fsize == "...") && !bottom.use_strfmt && bottom.playlist_info.empty())
+							fsize = queue_filesize(bottom.vidinfo);
 						lbq.set_line_text(url, {website, media_title, status, eta, format, format_note, ext, fsize}, false);
 					}
 					bottom.queue_info_ready = true;
@@ -1660,26 +1701,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 									format_note = bottom.vidinfo["format_note"];
 								if(bottom.vidinfo_contains("ext"))
 									ext = bottom.vidinfo["ext"];
-								if(bottom.vidinfo_contains("filesize"))
-								{
-									auto fsize {bottom.vidinfo["filesize"].get<std::uint64_t>()};
-									filesize = util::int_to_filesize(fsize, false);
-								}
-								else if(bottom.vidinfo_contains("filesize_approx"))
-								{
-									auto fsize {bottom.vidinfo["filesize_approx"].get<std::uint64_t>()};
-									if(bottom.vidinfo_contains("requested_formats"))
-									{
-										auto &reqfmt {bottom.vidinfo["requested_formats"]};
-										if(reqfmt.size() == 2)
-										{
-											if(reqfmt[0].contains("filesize") && reqfmt[1].contains("filesize"))
-												filesize = '~' + util::int_to_filesize(fsize, false);
-											else filesize = "---";
-										}
-									}
-									else filesize = '~' + util::int_to_filesize(fsize, false);
-								}
+								filesize = queue_filesize(bottom.vidinfo);
 
 								if(!bottom.vidinfo.empty() && qurl == url)
 									show_btnfmt(true);

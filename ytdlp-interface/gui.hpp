@@ -294,6 +294,7 @@ private:
 	std::pair<bool, std::string> input_box(nana::window owner, std::string caption, std::string prompt, std::string init_text = "");
 
 	void queue_remove_all(size_t cat = 0);
+	void restore_removed_items();
 	void queue_remove_items(const nana::listbox::index_pairs &items);
 	void queue_make_listbox();
 	std::wstring queue_pop_menu(int x, int y);

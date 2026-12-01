@@ -745,6 +745,16 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 		m.append_splitter();
 	}
 
+	std::error_code backup_error;
+	if(fs::exists(queue_store().removed_path(), backup_error))
+	{
+		m.append("Undo last Remove all", [this](menu::item_proxy)
+		{
+			restore_removed_items();
+		}).enabled(!thr_queue_remove.joinable() && !thr_menu_start_stop.joinable());
+		m.append_splitter();
+	}
+
 	auto update_inline_widgets = [this]
 	{
 		lbq.auto_draw(false);
@@ -829,6 +839,22 @@ void GUI::queue_remove_all(size_t cat)
 {
 	if(!thr_queue_remove.joinable())
 	{
+		const auto count = lbq.at(cat).size();
+		if(!count) return;
+		const auto prompt = L"Remove " + std::to_wstring(count) +
+			(cat ? L" items from this playlist?" : L" items from the main queue?") +
+			L"\n\nUnfinished items can be restored with Queue actions > Undo last Remove all.";
+		if(MessageBoxW(hwnd, prompt.c_str(), L"Remove queue items", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+			return;
+		std::vector<std::string> urls;
+		for(auto item : lbq.at(cat))
+			if(item.text(3) != "done")
+				urls.push_back(nana::to_utf8(item.value<lbqval_t>().url));
+		if(!queue_store().backup_removed(cat ? lbq.at(cat).text() : std::string{}, urls))
+		{
+			MessageBoxW(hwnd, L"Could not save the undo backup. The queue has been kept.", L"Remove queue items", MB_OK | MB_ICONERROR);
+			return;
+		}
 		bottoms.show(L"");
 		qurl.clear();
 		l_url.update_caption();
@@ -893,6 +919,52 @@ void GUI::queue_remove_all(size_t cat)
 				thr_queue_remove.detach();
 		});
 	}
+}
+
+
+void GUI::restore_removed_items()
+{
+	if(thr_queue_remove.joinable() || thr_menu_start_stop.joinable()) return;
+	const auto store = queue_store();
+	const auto snapshot = store.removed_items();
+	if(!snapshot.is_object())
+	{
+		MessageBoxW(hwnd, L"Could not read the saved queue.", L"Restore queue", MB_OK | MB_ICONERROR);
+		return;
+	}
+	const auto name = snapshot.at("category").get<std::string>();
+	size_t cat = 0;
+	for(const auto &entry : snapshot.at("entries"))
+	{
+		const auto url = entry.at("url").get<std::string>();
+		const auto wide = nana::to_wstring(url);
+		if(lbq.item_from_value(wide) != lbq.empty_item || store.is_done(url)) continue;
+		if(entry.contains("data") && !store.has_data(url) && !store.save_data(url, entry.at("data")))
+		{
+			queue_save();
+			MessageBoxW(hwnd, L"Could not restore all items. The undo backup has been kept.", L"Restore queue", MB_OK | MB_ICONERROR);
+			return;
+		}
+		if(!name.empty() && !cat)
+		{
+			for(size_t i = 1; i < lbq.size_categ(); ++i)
+				if(lbq.at(i).text() == name) { cat = i; break; }
+			if(!cat)
+			{
+				auto category = lbq.append(name);
+				category.inline_factory(1, nana::pat::make_factory<inline_widget>());
+				cat = category.position();
+			}
+		}
+		add_url(wide, false, false, cat, true);
+	}
+	if(queue_save())
+	{
+		std::error_code ec;
+		fs::remove(store.removed_path(), ec);
+		if(ec) queue_write_failed = true;
+	}
+	adjust_lbq_headers();
 }
 
 
@@ -1156,6 +1228,10 @@ void GUI::init_qitems()
 			for(const auto &url : urls)
 				keep.insert(queue_storage::key(url));
 	// Active information workers may already be writing temporary files.
+	const auto removed = store.removed_items();
+	if(removed.is_object())
+		for(const auto &entry : removed.at("entries"))
+			keep.insert(queue_storage::key(entry.at("url").get<std::string>()));
 	store.prune(keep);
 
 	if(!lbq.item_count())
