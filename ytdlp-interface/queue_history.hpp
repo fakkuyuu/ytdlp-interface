@@ -29,7 +29,7 @@ namespace queue_storage
 			return data;
 		}
 
-		bool record(const std::string &label, const json &entries) const
+		bool record(const std::string &label, const json &entries, bool addition = false) const
 		{
 			auto state = index();
 			if(!state.is_object()) return report(index_path(), "Invalid undo history");
@@ -41,7 +41,7 @@ namespace queue_storage
 			auto discard = std::move(state["redo"]);
 			state["redo"] = json::array();
 			auto &undo = state["undo"];
-			undo.push_back({{"id", id}, {"label", label}});
+			undo.push_back({{"id", id}, {"label", label}, {"addition", addition}});
 			if(undo.size() > 20)
 			{
 				discard.push_back(undo.front());
@@ -59,12 +59,17 @@ namespace queue_storage
 			return unpack_item(read_json(snapshot_path(action.at("id").get<std::uint64_t>())));
 		}
 
+		bool update_snapshot(const json &action, const json &entries) const
+		{
+			return write_json(snapshot_path(action.at("id").get<std::uint64_t>()), entries, -1, true);
+		}
+
 		bool advance(json state, bool redo, const std::vector<std::string> &restored) const
 		{
 			auto &source = state[redo ? "redo" : "undo"];
 			auto action = source.back();
 			source.erase(source.end()-1);
-			if(!redo) action["restored"] = restored;
+			if(redo == action.value("addition", false)) action["restored"] = restored;
 			state[redo ? "undo" : "redo"].push_back(std::move(action));
 			return write_json(index_path(), state);
 		}

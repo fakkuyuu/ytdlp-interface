@@ -31,7 +31,22 @@ void GUI::make_form()
 	plc_queue.div(R"(
 		vert <lbq> <weight=20> 
 		<weight=25 <btn_settings weight=106> <weight=15> <l_url> <weight=15> <btn_qact weight=126>>
+		<weight=5><weight=26 <undo_button weight=86><weight=6><undo_preview><weight=10><redo_button weight=86><weight=6><redo_preview>>
 	)");
+	plc_queue["undo_button"] << undo_button;
+	plc_queue["redo_button"] << redo_button;
+	plc_queue["undo_preview"] << undo_preview;
+	plc_queue["redo_preview"] << redo_preview;
+	undo_button.caption(L"\u5143\u306b\u623b\u3059");
+	redo_button.caption(L"\u3084\u308a\u76f4\u3059");
+	undo_preview.text_align(align::left, align_v::center);
+	redo_preview.text_align(align::left, align_v::center);
+	undo_preview.events().resized([this] { show_history_preview(0); });
+	redo_preview.events().resized([this] { show_history_preview(1); });
+	undo_button.enabled(false);
+	redo_button.enabled(false);
+	undo_button.events().click([this] { if(!history_dirty) history_request = -1; });
+	redo_button.events().click([this] { if(!history_dirty) history_request = 1; });
 	plc_queue["lbq"] << lbq;
 	plc_queue["l_url"] << l_url;
 	plc_queue["btn_qact"] << btn_qact;
@@ -115,6 +130,7 @@ void GUI::make_form()
 		auto text {util::get_clipboard_text()};
 		if(text.find('\n') != -1)
 		{
+			auto batch = nlohmann::json::array();
 			std::wstring line;
 			std::wstringstream ss;
 			ss.str(text);
@@ -127,8 +143,9 @@ void GUI::make_form()
 				const auto pos2 {line.find_first_not_of(url_chars, 0)};
 				if(pos2 != -1)
 					line = line.erase(pos2, -1);
-				if(!line.empty()) add_url(line, false, false);
+				if(!line.empty()) add_url(line, false, false, 0, false, &batch);
 			}
+			record_additions(batch);
 			queue_save();
 			if(items_initialized)
 				lbq.auto_draw(true);
@@ -1214,6 +1231,18 @@ void GUI::make_message_handlers()
 		auto purl {reinterpret_cast<std::wstring*>(url)};
 		auto ptext {reinterpret_cast<qline_t*>(text)};
 		lbq.set_line_text(*purl, *ptext);
+		if(!(*ptext)[1].empty() && (*ptext)[1] != "...")
+		{
+			const auto url = nana::to_utf8(*purl);
+			for(size_t side = 0; side < history_titles.size(); ++side)
+				for(auto &[key, title] : history_titles[side])
+					if(key == url && title != (*ptext)[1])
+					{
+						title = (*ptext)[1];
+						show_history_preview(side);
+						break;
+					}
+		}
 		if((*ptext)[2] == "skip")
 		{
 			auto item {lbq.item_from_value(*purl)};

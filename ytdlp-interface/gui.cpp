@@ -108,6 +108,7 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 	tqueue.elapse([this]
 	{
 		apply_removal_history();
+		if(queue_loaded && history_dirty) refresh_history_controls();
 		if(conf.cb_clear_done && !thr_queue_remove.joinable())
 			for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
 				for(auto item : lbq.at(cat))
@@ -1083,7 +1084,7 @@ bool GUI::process_queue_item(std::wstring url)
 }
 
 
-void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, bool restoring)
+void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, bool restoring, nlohmann::json *batch)
 {
 	using namespace nana;
 
@@ -1100,6 +1101,14 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 		{
 			if(!restoring && !queue_store().reset(to_utf8(url)))
 				queue_write_failed = true;
+			if(!restoring)
+			{
+				qline_t cols {"...", "...", "queued", "...", "...", "...", "...", "..."};
+				nlohmann::json entry {{"url", to_utf8(url)}, {"category", cat ? lbq.at(cat).text() : ""},
+					{"category_index", cat}, {"position", lbq.at(cat).size() - 1}, {"columns", cols}, {"data", nullptr}};
+				if(batch) batch->push_back(std::move(entry));
+				else record_additions(nlohmann::json::array({std::move(entry)}));
+			}
 			if(saveq)
 				queue_save();
 			if(lbq.selected().empty())

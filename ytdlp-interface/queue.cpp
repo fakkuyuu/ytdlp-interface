@@ -466,6 +466,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 						lbq.auto_draw(false);
 						auto cat {lbq.append(item.text(2))};
 						cat.inline_factory(1, nana::pat::make_factory<inline_widget>());
+						auto batch = nlohmann::json::array();
 						std::wstring first_url_in_list;
 						for(unsigned n {0}; n < count; n++)
 						{
@@ -473,9 +474,10 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 							{
 								auto url {to_wstring(bottom.playlist_info["entries"][n]["url"].get<std::string>())};
 								if(!n) first_url_in_list = url;
-								add_url(url, false, false, cat.position());
+								add_url(url, false, false, cat.position(), false, &batch);
 							}
 						}
+						record_additions(batch);
 						queue_save();
 						if(!first_url_in_list.empty())
 							lbq_erase_url_to_select = first_url_in_list;
@@ -984,38 +986,47 @@ void GUI::queue_remove_all(size_t cat)
 }
 
 
-bool GUI::record_removal(const std::string &label, const std::unordered_set<std::wstring> &urls)
+nlohmann::json GUI::snapshot_queue_entries(const std::unordered_set<std::wstring> &urls)
 {
 	using nlohmann::json;
 	const auto store = queue_store();
 	json entries = json::array();
+	for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
+		for(auto item : lbq.at(cat))
+		{
+			const auto wide = item.value<lbqval_t>().url;
+			if(!urls.contains(wide)) continue;
+			const auto url = nana::to_utf8(wide);
+			qline_t columns;
+			for(size_t i = 0; i < columns.size(); ++i) columns[i] = item.text(i+1);
+			json data;
+			auto &bottom = bottoms.at(wide);
+			if(!bottom.started && !bottom.info_thread.joinable() && !bottom.dl_thread.joinable())
+				bottom.to_json(data, true);
+			else if(store.has_data(url))
+			{
+				data = store.read_data(url);
+				if(!data.is_object()) throw std::runtime_error("Unreadable cached item");
+			}
+			if(data.is_object())
+				data["columns"] = {{"website", columns[0]}, {"title", columns[1]}, {"status", columns[2]},
+					{"eta", columns[3]}, {"format", columns[4]}, {"format_note", columns[5]}, {"ext", columns[6]}, {"fsize", columns[7]}};
+			entries.push_back({{"url", url}, {"category", cat ? lbq.at(cat).text() : ""},
+				{"category_index", cat}, {"position", item.pos().item}, {"columns", columns}, {"data", std::move(data)}});
+		}
+	return entries;
+}
+
+
+bool GUI::record_removal(const std::string &label, const std::unordered_set<std::wstring> &urls)
+{
 	try
 	{
-		for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
-			for(auto item : lbq.at(cat))
-			{
-				const auto wide = item.value<lbqval_t>().url;
-				if(!urls.contains(wide)) continue;
-				const auto url = nana::to_utf8(wide);
-				qline_t columns;
-				for(size_t i = 0; i < columns.size(); ++i) columns[i] = item.text(i+1);
-				json data;
-				auto &bottom = bottoms.at(wide);
-				if(!bottom.started && !bottom.info_thread.joinable() && !bottom.dl_thread.joinable())
-					bottom.to_json(data, true);
-				else if(store.has_data(url))
-				{
-					data = store.read_data(url);
-					if(!data.is_object()) throw std::runtime_error("Unreadable cached item");
-				}
-				if(data.is_object())
-					data["columns"] = {{"website", columns[0]}, {"title", columns[1]}, {"status", columns[2]},
-						{"eta", columns[3]}, {"format", columns[4]}, {"format_note", columns[5]}, {"ext", columns[6]}, {"fsize", columns[7]}};
-				entries.push_back({{"url", url}, {"category", cat ? lbq.at(cat).text() : ""},
-					{"category_index", cat}, {"position", item.pos().item}, {"columns", columns}, {"data", std::move(data)}});
-			}
+		auto entries = snapshot_queue_entries(urls);
 		if(entries.size() == urls.size() && removal_history().record(label, entries))
 		{
+			history_request = 0;
+			history_dirty = true;
 			for(const auto &url : urls) restored_completed.erase(url);
 			return true;
 		}
@@ -1023,6 +1034,110 @@ bool GUI::record_removal(const std::string &label, const std::unordered_set<std:
 	catch(const std::exception &e) { queue_storage::report(infopath, e.what()); }
 	MessageBoxW(hwnd, L"Could not save the undo history. The queue has been kept.", L"Queue history", MB_OK | MB_ICONERROR);
 	return false;
+}
+
+
+void GUI::record_additions(const nlohmann::json &entries)
+{
+	if(entries.empty()) return;
+	history_request = 0;
+	if(!removal_history().record(entries.size() == 1 ? "Add URL" : "Add URLs", entries, true))
+		queue_write_failed = true;
+	history_dirty = true;
+	if(queue_loaded) refresh_history_controls();
+}
+
+
+void GUI::refresh_history_controls()
+{
+	history_dirty = false;
+	auto store = removal_history();
+	auto index = store.index();
+	for(size_t side = 0; side < history_titles.size(); ++side)
+	{
+		auto &titles = history_titles[side];
+		titles.clear();
+		const bool redo = side == 1;
+		auto &button = redo ? redo_button : undo_button;
+		auto stack = redo ? "redo" : "undo";
+		bool available = index.is_object() && !index.at(stack).empty();
+		if(available)
+		{
+			const auto &action = index.at(stack).back();
+			history_erases[side] = redo != action.value("addition", false);
+			auto entries = store.entries(action);
+			available = entries.is_array();
+			std::unordered_set<std::string> subset;
+			const bool filtered = history_erases[side] && action.contains("restored");
+			if(filtered) subset = action.at("restored").get<std::unordered_set<std::string>>();
+			for(const auto &entry : entries)
+			{
+				auto url = entry.at("url").get<std::string>();
+				if(filtered && !subset.contains(url)) continue;
+				auto title = entry.at("columns").at(1).get<std::string>();
+				if(history_erases[side])
+				{
+					auto row = lbq.item_from_value(nana::to_wstring(url));
+					if(row != lbq.empty_item && row.text(2) != "...") title = row.text(2);
+				}
+				titles.emplace_back(std::move(url), std::move(title));
+			}
+		}
+		button.enabled(available);
+		show_history_preview(side);
+	}
+}
+
+
+void GUI::show_history_preview(size_t side)
+{
+	auto &button = side ? redo_button : undo_button;
+	auto &preview = side ? redo_preview : undo_preview;
+	const auto &titles = history_titles[side];
+	std::string summary, tooltip;
+	if(!titles.empty())
+	{
+		const auto verb = nana::to_utf8(history_erases[side] ?
+			(side ? L"\u3092\u518d\u524a\u9664" : L"\u306e\u8ffd\u52a0\u3092\u53d6\u308a\u6d88\u3059") : (side ? L"\u3092\u518d\u8ffd\u52a0" : L"\u3092\u5fa9\u5143"));
+		std::string suffix = nana::to_utf8(L"\u300d");
+		if(titles.size() > 1) suffix += nana::to_utf8(L"\u307b\u304b") + std::to_string(titles.size()-1) + nana::to_utf8(L"\u4ef6");
+		suffix += verb;
+		for(const auto &[url, title] : titles)
+		{
+			const auto &name = title.empty() || title == "..." || title == "---" ? url : title;
+			// Sanitize display text without changing the stored URL or metadata.
+			auto display = nlohmann::json::parse(nlohmann::json(name).dump(-1, ' ', false,
+				nlohmann::json::error_handler_t::replace)).get<std::string>();
+			if(tooltip.empty())
+			{
+				nana::paint::graphics g {{1, 1}};
+				g.typeface(preview.typeface());
+				const auto prefix = nana::to_utf8(L"\u300c");
+				const auto ellipsis = nana::to_utf8(L"\u2026");
+				const auto width = preview.size().width;
+				std::string short_name;
+				for(size_t pos = 0; pos < display.size();)
+				{
+					auto end = pos + 1;
+					while(end < display.size() && (static_cast<unsigned char>(display[end]) & 0xc0) == 0x80) ++end;
+					auto next = display.substr(0, end);
+					if(width && g.text_extent_size(prefix + next + (end < display.size() ? ellipsis : "") + suffix).width > width)
+					{
+						short_name += ellipsis;
+						break;
+					}
+					short_name = std::move(next);
+					pos = end;
+				}
+				summary = prefix + short_name + suffix;
+			}
+			else tooltip += '\n';
+			tooltip += display;
+		}
+	}
+	preview.caption(summary);
+	button.tooltip(tooltip);
+	preview.tooltip(tooltip);
 }
 
 
@@ -1044,28 +1159,40 @@ void GUI::apply_removal_history()
 		auto entries = history.entries(action);
 		if(!entries.is_array()) throw std::runtime_error("Invalid queue history snapshot");
 		std::vector<std::string> restored;
-		if(redo)
+		const bool addition = action.value("addition", false);
+		if(redo != addition)
 		{
 			std::unordered_set<std::wstring> targets;
-			for(const auto &str : action.at("restored"))
+			auto keys = nlohmann::json::array();
+			if(action.contains("restored")) keys = action.at("restored");
+			else for(const auto &entry : entries) keys.push_back(entry.at("url"));
+			for(const auto &str : keys)
 			{
 				auto url = nana::to_wstring(str.get<std::string>());
 				if(lbq.item_from_value(url) == lbq.empty_item) continue;
 				auto &bottom = bottoms.at(url);
 				if(bottom.started)
 				{
-					MessageBoxW(hwnd, L"Stop the selected download before redoing its removal.", L"Redo", MB_OK);
+					MessageBoxW(hwnd, L"Stop this download before removing it from the queue.", L"Queue history", MB_OK);
 					return;
 				}
 				for(auto thread : {&bottom.info_thread, &bottom.dl_thread})
 					if(thread->joinable() && WaitForSingleObject(thread->native_handle(), 0) != WAIT_OBJECT_0)
 					{
-						history_request = 1;
+						if(thread == &bottom.info_thread) bottom.working_info = false;
+						history_request = redo ? 1 : -1;
 						return;
 					}
 				targets.insert(std::move(url));
 			}
-			if(!targets.empty()) erase_history_rows(targets);
+			if(!targets.empty())
+			{
+				auto latest = snapshot_queue_entries(targets);
+				if(!history.update_snapshot(action, latest)) throw std::runtime_error("Could not save queue items");
+				erase_history_rows(targets);
+			}
+			else if(!history.update_snapshot(action, nlohmann::json::array()))
+				throw std::runtime_error("Could not save empty queue action");
 		}
 		else
 		{
@@ -1119,6 +1246,7 @@ void GUI::apply_removal_history()
 			if(lbq.selected().empty() && !restored.empty()) lbq.item_from_value(nana::to_wstring(restored.front())).select(true);
 			adjust_lbq_headers();
 		}
+		history_dirty = true;
 		if(!queue_save() || !history.advance(state, redo, restored)) throw std::runtime_error("Could not save history position");
 	}
 	catch(const std::exception &e)

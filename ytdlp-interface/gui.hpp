@@ -60,7 +60,7 @@ private:
 		thr_queue_remove, thr_ver_deno, thr_releases_deno, thr_updater_deno;
 	CComPtr<ITaskbarList3> i_taskbar;
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
-	const std::string ver_tag {"v2.20.0"}, title {"ytdlp-interface " + ver_tag + " (fakkuyuu fork r1)"};
+	const std::string ver_tag {"v2.20.0"}, title {"ytdlp-interface " + ver_tag + " (fakkuyuu fork r2)"};
 	const unsigned MINW {900}, MINH {700}; // min client area size
 	std::wstring last_selected;
 	std::unordered_set<std::wstring> completed_to_clear;
@@ -295,6 +295,15 @@ private:
 	void queue_remove_all(size_t cat = 0);
 	void restore_removed_items();
 	queue_storage::history removal_history() const { return queue_storage::history(infopath.parent_path() / "queue_history"); }
+	widgets::Button undo_button {queue_panel, "", true}, redo_button {queue_panel, "", true};
+	widgets::Label undo_preview {queue_panel, ""}, redo_preview {queue_panel, ""};
+	bool history_dirty {true};
+	std::array<std::vector<std::pair<std::string, std::string>>, 2> history_titles;
+	std::array<bool, 2> history_erases {};
+	void refresh_history_controls();
+	void show_history_preview(size_t side);
+	void record_additions(const nlohmann::json &entries);
+	nlohmann::json snapshot_queue_entries(const std::unordered_set<std::wstring> &urls);
 	bool record_removal(const std::string &label, const std::unordered_set<std::wstring> &urls);
 	void apply_removal_history();
 	void erase_history_rows(const std::unordered_set<std::wstring> &urls);
@@ -327,7 +336,7 @@ private:
 	bool is_tag_a_new_version(std::string tag_name) { return semver_t {tag_name} > semver_t {ver_tag}; }
 	void show_queue(bool freeze_redraw = true);
 	void show_output();
-	void add_url(std::wstring url, bool refresh = false, bool saveq = true, const size_t cat = 0, bool restoring = false);
+	void add_url(std::wstring url, bool refresh = false, bool saveq = true, const size_t cat = 0, bool restoring = false, nlohmann::json *batch = nullptr);
 	void taskbar_overall_progress();
 	void on_btn_dl(std::wstring url);
 	void queue_remove_item(std::wstring url, bool save = true);
