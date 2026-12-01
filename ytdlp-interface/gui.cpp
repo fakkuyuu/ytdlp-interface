@@ -107,10 +107,11 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 	tqueue.interval(std::chrono::milliseconds {350});
 	tqueue.elapse([this]
 	{
+		apply_removal_history();
 		if(conf.cb_clear_done && !thr_queue_remove.joinable())
 			for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
 				for(auto item : lbq.at(cat))
-					if(item.text(3) == "done")
+					if(item.text(3) == "done" && !restored_completed.contains(item.value<lbqval_t>().url))
 						completed_to_clear.insert(item.value<lbqval_t>().url);
 		clear_completed_items();
 		if(!lbq_url_to_select.empty())

@@ -674,7 +674,8 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 			m.append("Remove selected", [this](menu::item_proxy)
 			{
 				const auto sel {lbq.selected()};
-				if(sel.size() == lbq.at(sel.front().cat).size())
+				if(sel.size() == lbq.at(sel.front().cat).size() &&
+					std::all_of(sel.begin(), sel.end(), [&](const auto &p) { return p.cat == sel.front().cat; }))
 					queue_remove_all(sel.front().cat);
 				else queue_remove_items(sel);
 			});
@@ -799,6 +800,19 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 		m.append_splitter();
 	}
 
+	const auto history = removal_history().index();
+	if(history.is_object())
+	{
+		for(bool redo : {false, true})
+		{
+			const auto &actions = history.at(redo ? "redo" : "undo");
+			std::string label = redo ? "Redo" : "Undo";
+			if(!actions.empty()) label += " " + actions.back().at("label").get<std::string>();
+			m.append(label, [this, redo](menu::item_proxy) { history_request = redo ? 1 : -1; })
+				.enabled(!actions.empty() && !thr_queue_remove.joinable());
+		}
+		m.append_splitter();
+	}
 	std::error_code backup_error;
 	if(fs::exists(queue_store().removed_path(), backup_error))
 	{
@@ -897,18 +911,12 @@ void GUI::queue_remove_all(size_t cat)
 		if(!count) return;
 		const auto prompt = L"Remove " + std::to_wstring(count) +
 			(cat ? L" items from this playlist?" : L" items from the main queue?") +
-			L"\n\nUnfinished items can be restored with Queue actions > Undo last Remove all.";
+			L"\n\nYou can undo this removal from Queue actions.";
 		if(MessageBoxW(hwnd, prompt.c_str(), L"Remove queue items", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
 			return;
-		std::vector<std::string> urls;
-		for(auto item : lbq.at(cat))
-			if(item.text(3) != "done")
-				urls.push_back(nana::to_utf8(item.value<lbqval_t>().url));
-		if(!queue_store().backup_removed(cat ? lbq.at(cat).text() : std::string{}, urls))
-		{
-			MessageBoxW(hwnd, L"Could not save the undo backup. The queue has been kept.", L"Remove queue items", MB_OK | MB_ICONERROR);
-			return;
-		}
+		std::unordered_set<std::wstring> urls;
+		for(auto item : lbq.at(cat)) urls.insert(item.value<lbqval_t>().url);
+		if(!record_removal(cat ? "Remove playlist" : "Remove all", urls)) return;
 		bottoms.show(L"");
 		qurl.clear();
 		l_url.update_caption();
@@ -972,6 +980,152 @@ void GUI::queue_remove_all(size_t cat)
 			if(thr_queue_remove.joinable())
 				thr_queue_remove.detach();
 		});
+	}
+}
+
+
+bool GUI::record_removal(const std::string &label, const std::unordered_set<std::wstring> &urls)
+{
+	using nlohmann::json;
+	const auto store = queue_store();
+	json entries = json::array();
+	try
+	{
+		for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
+			for(auto item : lbq.at(cat))
+			{
+				const auto wide = item.value<lbqval_t>().url;
+				if(!urls.contains(wide)) continue;
+				const auto url = nana::to_utf8(wide);
+				qline_t columns;
+				for(size_t i = 0; i < columns.size(); ++i) columns[i] = item.text(i+1);
+				json data;
+				auto &bottom = bottoms.at(wide);
+				if(!bottom.started && !bottom.info_thread.joinable() && !bottom.dl_thread.joinable())
+					bottom.to_json(data, true);
+				else if(store.has_data(url))
+				{
+					data = store.read_data(url);
+					if(!data.is_object()) throw std::runtime_error("Unreadable cached item");
+				}
+				if(data.is_object())
+					data["columns"] = {{"website", columns[0]}, {"title", columns[1]}, {"status", columns[2]},
+						{"eta", columns[3]}, {"format", columns[4]}, {"format_note", columns[5]}, {"ext", columns[6]}, {"fsize", columns[7]}};
+				entries.push_back({{"url", url}, {"category", cat ? lbq.at(cat).text() : ""},
+					{"category_index", cat}, {"position", item.pos().item}, {"columns", columns}, {"data", std::move(data)}});
+			}
+		if(entries.size() == urls.size() && removal_history().record(label, entries))
+		{
+			for(const auto &url : urls) restored_completed.erase(url);
+			return true;
+		}
+	}
+	catch(const std::exception &e) { queue_storage::report(infopath, e.what()); }
+	MessageBoxW(hwnd, L"Could not save the undo history. The queue has been kept.", L"Queue history", MB_OK | MB_ICONERROR);
+	return false;
+}
+
+
+void GUI::apply_removal_history()
+{
+	if(!history_request || !queue_loaded || queue_menu_open || clearing_completed ||
+		thr_queue_remove.joinable() || thr_menu_start_stop.joinable()) return;
+	std::unique_lock access {queue_access::mutex, std::try_to_lock};
+	if(!access.owns_lock()) return;
+	const bool redo = history_request > 0;
+	history_request = 0;
+	const auto history = removal_history();
+	auto state = history.index();
+	try
+	{
+		const auto &actions = state.at(redo ? "redo" : "undo");
+		if(actions.empty()) return;
+		const auto &action = actions.back();
+		auto entries = history.entries(action);
+		if(!entries.is_array()) throw std::runtime_error("Invalid queue history snapshot");
+		std::vector<std::string> restored;
+		if(redo)
+		{
+			std::unordered_set<std::wstring> targets;
+			for(const auto &str : action.at("restored"))
+			{
+				auto url = nana::to_wstring(str.get<std::string>());
+				if(lbq.item_from_value(url) == lbq.empty_item) continue;
+				auto &bottom = bottoms.at(url);
+				if(bottom.started)
+				{
+					MessageBoxW(hwnd, L"Stop the selected download before redoing its removal.", L"Redo", MB_OK);
+					return;
+				}
+				for(auto thread : {&bottom.info_thread, &bottom.dl_thread})
+					if(thread->joinable() && WaitForSingleObject(thread->native_handle(), 0) != WAIT_OBJECT_0)
+					{
+						history_request = 1;
+						return;
+					}
+				targets.insert(std::move(url));
+			}
+			if(!targets.empty()) erase_history_rows(targets);
+		}
+		else
+		{
+			const auto store = queue_store();
+			for(const auto &entry : entries)
+			{
+				const auto url = entry.at("url").get<std::string>();
+				const auto wide = nana::to_wstring(url);
+				if(lbq.item_from_value(wide) != lbq.empty_item) continue;
+				auto cols = entry.at("columns").get<qline_t>();
+				const auto &data = entry.at("data");
+				const bool done = cols[2] == "done" || store.is_done(url);
+				if(done && !store.mark_done(url)) throw std::runtime_error("Could not save completion record");
+				if(data.is_object() && !store.save_data(url, data)) throw std::runtime_error("Could not restore cached data");
+				const auto name = entry.at("category").get<std::string>();
+				size_t cat = 0;
+				if(entry.at("category_index").get<size_t>() != 0)
+				{
+					for(size_t i = 1; i < lbq.size_categ(); ++i)
+						if(lbq.at(i).text() == name) { cat = i; break; }
+					if(!cat)
+					{
+						auto index = entry.at("category_index").get<size_t>();
+						auto category = index < lbq.size_categ() ? lbq.insert(lbq.at(index), name) : lbq.append(name);
+						category.inline_factory(1, nana::pat::make_factory<inline_widget>());
+						cat = category.position();
+					}
+				}
+				auto pos = std::min(entry.at("position").get<size_t>(), lbq.at(cat).size());
+				auto number = std::to_string(pos + 1);
+				if(pos == lbq.at(cat).size()) lbq.at(cat).append({number});
+				else lbq.insert_item({cat, pos}, number);
+				auto item = lbq.at(cat).at(pos);
+				item.value(lbqval_t {wide, nullptr});
+				auto &bottom = bottoms.add(wide);
+				if(data.is_object()) bottom.from_json(data);
+				bottom.queue_info_ready = !bottom.vidinfo.empty() || !bottom.playlist_info.empty();
+				if(done) cols[2] = "done";
+				else if(cols[2] != "skip" && cols[2] != "error" && !cols[2].starts_with("stopped")) cols[2] = "queued";
+				for(size_t i = 0; i < cols.size(); ++i) item.text(i + 1, cols[i]);
+				item.check(cols[2] == "skip");
+				if(done) restored_completed.insert(wide);
+				else if(!bottom.queue_info_ready) add_url(wide, true, false, cat, true);
+				restored.push_back(url);
+			}
+			for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
+			{
+				size_t n = 0;
+				for(auto item : lbq.at(cat)) item.text(0, std::to_string(++n));
+			}
+			if(lbq.selected().empty() && !restored.empty()) lbq.item_from_value(nana::to_wstring(restored.front())).select(true);
+			adjust_lbq_headers();
+		}
+		if(!queue_save() || !history.advance(state, redo, restored)) throw std::runtime_error("Could not save history position");
+	}
+	catch(const std::exception &e)
+	{
+		queue_storage::report(infopath.parent_path() / "queue_history", e.what());
+		queue_write_failed = true;
+		MessageBoxW(hwnd, L"The queue history operation could not be completed.", L"Queue history", MB_OK | MB_ICONERROR);
 	}
 }
 
@@ -1051,14 +1205,25 @@ void GUI::clear_completed_items()
 		}
 		it = completed_to_clear.erase(it);
 	}
-	if(requests.empty()) return;
+	if(!completed_to_clear.empty())
+	{
+		completed_to_clear.insert(requests.begin(), requests.end());
+		return;
+	}
+	if(requests.empty() || !record_removal("Clear completed", requests)) return;
+	erase_history_rows(requests);
+}
+
+
+void GUI::erase_history_rows(const std::unordered_set<std::wstring> &requests)
+{
 	clearing_completed = true;
 	std::wstring survivor;
 	for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
 		for(auto item : lbq.at(cat))
 		{
 			const auto url = item.value<lbqval_t>().url;
-			if(item.text(3) != "done" || !requests.contains(url))
+			if(!requests.contains(url))
 				if(survivor.empty() || url == qurl) survivor = url;
 		}
 	lbq.auto_draw(false);
@@ -1069,7 +1234,8 @@ void GUI::clear_completed_items()
 	for(const auto &url : requests)
 	{
 		auto item = lbq.item_from_value(url);
-		if(item == lbq.empty_item || item.text(3) != "done") continue;
+		if(item == lbq.empty_item) continue;
+		restored_completed.erase(url);
 		auto &bottom = bottoms.at(url);
 		if(bottom.timer_proc.started()) bottom.timer_proc.stop();
 		if(bottom.info_thread.joinable()) bottom.info_thread.join();
@@ -1106,18 +1272,16 @@ void GUI::queue_remove_items(const nana::listbox::index_pairs &items)
 
 	if(!thr_queue_remove.joinable())
 	{
+		std::unordered_set<std::wstring> targets;
+		for(const auto &pos : items) targets.insert(lbq.at(pos).value<lbqval_t>().url);
+		if(!record_removal("Remove selected", targets)) return;
 		std::wstring val;
-		if(items.back().item < lbq.at(items.back().cat).size() - 1)
-			val = lbq.at(listbox::index_pair {items.back().cat, items.back().item + 1}).value<lbqval_t>().url;
-		else
-		{
-			for(auto n {items.back()}; n.item != npos; n.item--)
-				if(!lbq.at(n).selected())
-				{
-					val = lbq.at(n).value<lbqval_t>().url;
-					break;
-				}
-		}
+		for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
+			for(auto item : lbq.at(cat))
+			{
+				const auto url = item.value<lbqval_t>().url;
+				if(!targets.contains(url) && (val.empty() || url == qurl)) val = url;
+			}
 		menu_working = true;
 		bottoms.show(to_wstring(val));
 		qurl = to_wstring(val);
@@ -1405,6 +1569,7 @@ void GUI::queue_remove_item(std::wstring url, bool save)
 		const auto cat {item.pos().cat};
 		if(item != lbq.empty_item)
 		{
+			if(!record_removal("Remove item", {url})) return;
 			auto &bottom {bottoms.at(url)};
 			if(lbq.at(cat).size() > 1)
 				for(auto it {item}; it != lbq.at(cat).end(); it++)

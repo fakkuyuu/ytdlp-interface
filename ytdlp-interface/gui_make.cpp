@@ -946,6 +946,9 @@ void GUI::make_message_handlers()
 				center(1000, 703 - expcol.collapsed() * 240);
 			}
 		}
+		else if((wparam == 'Z' || wparam == 'Y') && (GetAsyncKeyState(VK_CONTROL) & 0x8000) &&
+			queue_panel.visible() && api::focus_window() == lbq)
+			history_request = wparam == 'Y' ? 1 : -1;
 		else if(wparam == VK_DELETE)
 		{
 			if(queue_panel.visible())
@@ -959,13 +962,13 @@ void GUI::make_message_handlers()
 						auto &bottom {bottoms.current()};
 						if(fwnd != com_args && fwnd != tbrate)
 						{
-							outbox.clear(bottom.url);
 							queue_remove_item(bottom.url);
 						}
 					}
 					else
 					{
-						if(sel.size() == lbq.at(sel.front().cat).size())
+						if(sel.size() == lbq.at(sel.front().cat).size() &&
+							std::all_of(sel.begin(), sel.end(), [&](const auto &p) { return p.cat == sel.front().cat; }))
 							queue_remove_all(sel.front().cat);
 						else queue_remove_items(sel);
 					}

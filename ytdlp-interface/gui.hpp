@@ -14,7 +14,7 @@
 #include "types.hpp"
 #include "msgbox.hpp"
 #include "util.hpp"
-#include "queue_storage.hpp"
+#include "queue_history.hpp"
 
 #undef min
 #undef max
@@ -60,7 +60,7 @@ private:
 		thr_queue_remove, thr_ver_deno, thr_releases_deno, thr_updater_deno;
 	CComPtr<ITaskbarList3> i_taskbar;
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
-	const std::string ver_tag {"v2.20.0"}, title {"ytdlp-interface " + ver_tag.substr(0, 5)};
+	const std::string ver_tag {"v2.20.0"}, title {"ytdlp-interface " + ver_tag + " (fakkuyuu fork r1)"};
 	const unsigned MINW {900}, MINH {700}; // min client area size
 	std::wstring last_selected;
 	std::unordered_set<std::wstring> completed_to_clear;
@@ -294,6 +294,12 @@ private:
 
 	void queue_remove_all(size_t cat = 0);
 	void restore_removed_items();
+	queue_storage::history removal_history() const { return queue_storage::history(infopath.parent_path() / "queue_history"); }
+	bool record_removal(const std::string &label, const std::unordered_set<std::wstring> &urls);
+	void apply_removal_history();
+	void erase_history_rows(const std::unordered_set<std::wstring> &urls);
+	int history_request {0};
+	std::unordered_set<std::wstring> restored_completed;
 	void queue_remove_items(const nana::listbox::index_pairs &items);
 	void queue_make_listbox();
 	std::vector<std::wstring> selected_queue_urls();
