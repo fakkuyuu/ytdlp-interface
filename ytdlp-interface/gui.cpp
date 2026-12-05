@@ -108,6 +108,19 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 	tqueue.interval(std::chrono::milliseconds {350});
 	tqueue.elapse([this]
 	{
+		if(!thr_queue_remove.joinable() && !queue_menu_open && metadata_activity_changed.exchange(false))
+		{
+			for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
+				for(auto item : lbq.at(cat))
+				{
+					const auto status = item.text(3);
+					if(!queue_columns::waiting_to_download(status)) continue;
+					const auto &url = item.value<lbqval_t>().url;
+					if(!bottoms.contains(url)) continue;
+					const char *display = bottoms.at(url).fetching_metadata ? "getting data" : "queued";
+					if(status != display) lbq.set_queue_cell(item, 3, display);
+				}
+		}
 		apply_removal_history();
 		if(queue_loaded && history_dirty) refresh_history_controls();
 		if(conf.cb_clear_done && !thr_queue_remove.joinable())
@@ -143,7 +156,7 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 				for(auto item : lbq.at(cat))
 				{
 					const auto status {item.text(3)};
-					if(status == "queued" || status.starts_with("stopped"))
+					if(queue_columns::waiting_to_download(status) || status.starts_with("stopped"))
 					{
 						on_btn_dl(item.value<lbqval_t>());
 						return;
@@ -1269,6 +1282,15 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 					cookies = L" --cookies \"" + conf.cookies_path.wstring() + L"\" ";
 
 				std::string media_info, media_website {"---"}, media_title, eta {"---"}, format_id {"---"}, format_note {"---"}, ext {"---"}, filesize {"---"};
+				auto read_media_info = [&](const std::wstring &cmd)
+				{
+					bottom.fetching_metadata = true;
+					metadata_activity_changed = true;
+					auto result = util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info);
+					bottom.fetching_metadata = false;
+					metadata_activity_changed = true;
+					return result;
+				};
 				auto json_error = [&](const nlohmann::detail::exception &e)
 				{
 					media_title = "Can't parse the JSON data produced by yt-dlp! See output for details.";
@@ -1303,7 +1325,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 						if(conf.cb_proxy && !conf.proxy.empty())
 							cmd = L" --proxy " + conf.proxy + cmd;
 						bottom.cmdinfo = conf.ytdlp_path.filename().wstring() + cmd;
-						media_info = util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info);
+						media_info = read_media_info(cmd);
 						if(bottoms.contains(url))
 						{
 							if(!bottom.working_info)
@@ -1361,7 +1383,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 									}
 									std::string URL {jpl[0]["url"]};
 									cmd = L" --no-warnings -j " + qjs + cookies + fmt_sort + to_wstring(URL);
-									media_info = {util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info)};
+									media_info = {read_media_info(cmd)};
 									if(!bottom.working_info)
 									{
 										bottom.vidinfo.clear();
@@ -1395,7 +1417,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 						if(conf.cb_proxy && !conf.proxy.empty())
 							cmd = L" --proxy " + conf.proxy + cmd;
 						bottom.cmdinfo = conf.ytdlp_path.filename().wstring() + cmd;
-						media_info = util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info);
+						media_info = read_media_info(cmd);
 						if(bottoms.contains(url))
 						{
 							if(!bottom.working_info)
@@ -1457,7 +1479,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 					if(conf.cb_proxy && !conf.proxy.empty())
 						cmd += L" --proxy " + conf.proxy + cmd;
 					bottom.cmdinfo = conf.ytdlp_path.filename().wstring() + cmd;
-					media_info = util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info);
+					media_info = read_media_info(cmd);
 					if(bottoms.contains(url))
 					{
 						if(!bottom.working_info)
@@ -1507,7 +1529,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 							{
 								std::string URL {bottom.playlist_info["entries"][0]["url"]};
 								cmd = L" --no-warnings -j " + cookies + fmt_sort + to_wstring(URL);
-								media_info = {util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info)};
+								media_info = {read_media_info(cmd)};
 								if(!bottom.working_info)
 								{
 									bottom.vidinfo.clear();
@@ -1572,7 +1594,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 					if(conf.cb_proxy && !conf.proxy.empty())
 						cmd = L" --proxy " + conf.proxy + cmd;
 					bottom.cmdinfo = conf.ytdlp_path.filename().wstring() + cmd;
-					media_info = util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info);
+					media_info = read_media_info(cmd);
 					if(!bottom.working_info)
 					{
 						bottom.vidinfo.clear();
@@ -1619,7 +1641,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 									}
 									std::string URL {jpl[0]["url"]};
 									cmd = L" --no-warnings -j "+ cookies + fmt_sort + to_wstring(URL);
-									media_info = {util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info)};
+									media_info = {read_media_info(cmd)};
 									if(!bottom.working_info)
 									{
 										bottom.vidinfo.clear();
@@ -2445,7 +2467,7 @@ unsigned GUI::start_next_urls(std::wstring current_url)
 					if(item == current_item)
 						continue;
 					auto status_text {item.text(3)};
-					if(status_text == "queued")
+					if(queue_columns::waiting_to_download(status_text))
 					{
 						auto pos {item.pos()};
 						if(pos.cat <= current_pos.cat && pos.item < current_pos.item)

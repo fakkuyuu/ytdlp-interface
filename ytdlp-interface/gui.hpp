@@ -47,7 +47,7 @@ private:
 	std::string inet_error, url_latest_ffmpeg, url_latest_ytdlp, url_latest_deno, url_latest_ytdlp_relnotes, url_latest_deno_relnotes;
 	std::wstring drop_cliptext_temp, lbq_url_to_select, lbq_erase_url_to_select;
 	std::atomic_int active_info_threads {0}, total_info_threads {0}, loading_cached_items {0};
-	std::atomic_bool save_queue {false}, queue_write_failed {false};
+	std::atomic_bool save_queue {false}, queue_write_failed {false}, metadata_activity_changed {false};
 	bool queue_loaded {false}, queue_write_warning_shown {false}, queue_autostart_pending {false};
 	std::wstringstream multiple_url_text;
 	long minw {0}, minh {0}; // min frame size
@@ -60,7 +60,7 @@ private:
 		thr_queue_remove, thr_ver_deno, thr_releases_deno, thr_updater_deno;
 	CComPtr<ITaskbarList3> i_taskbar;
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
-	const std::string ver_tag {"v2.20.0"}, title {"ytdlp-interface " + ver_tag + " (fakkuyuu fork r3)"};
+	const std::string ver_tag {"v2.20.0"}, title {"ytdlp-interface " + ver_tag + " (fakkuyuu fork r4)"};
 	const unsigned MINW {900}, MINH {700}; // min client area size
 	std::wstring last_selected;
 	std::unordered_set<std::wstring> completed_to_clear;
@@ -99,7 +99,7 @@ private:
 			is_ytplaylist {false}, is_ytchan {false}, is_bcplaylist {false}, is_bclink {false}, is_bcchan {false}, is_yttab {false},
 			is_scplaylist {false}, cbtime {false}, cbthumb {false}, cbsubs {false}, cbkeyframes {false}, cbmp3 {false}, cbargs {false};
 
-		std::atomic_bool working {false}, graceful_exit {false}, working_info {true}, started {false}, queue_info_ready {false};
+		std::atomic_bool working {false}, graceful_exit {false}, working_info {true}, started {false}, queue_info_ready {false}, fetching_metadata {false};
 		fs::path outpath, outfile, merger_path, download_path, printed_path;
 		nlohmann::json vidinfo, playlist_info;
 		std::vector<bool> playlist_selection;

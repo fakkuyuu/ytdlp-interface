@@ -1,4 +1,5 @@
 ﻿#include "gui.hpp"
+#include "queue_columns.hpp"
 #include "util.hpp"
 #include <codecvt>
 #include <Windows.h>
@@ -439,6 +440,32 @@ nana::listbox::item_proxy Listbox::at(const index_pair &abs_pos)
 }
 
 
+void widgets::Listbox::set_queue_cell(item_proxy item, size_t column, std::string value)
+{
+	if(column != 3)
+	{
+		item.text(column, std::move(value));
+		return;
+	}
+
+	using queue_columns::status_color;
+	const bool dark = theme::is_dark();
+	const char *color = nullptr;
+	switch(queue_columns::color_for_status(value))
+	{
+	case status_color::active:   color = dark ? "#c8e8ff" : "#00568c"; break;
+	case status_color::complete: color = dark ? "#c3fac9" : "#106633"; break;
+	case status_color::error:    color = dark ? "#ffd6d6" : "#9c1824"; break;
+	case status_color::stopped:  color = dark ? "#ffe3b5" : "#864300"; break;
+	case status_color::normal:   break;
+	}
+	cell displayed {std::move(value)};
+	if(color)
+		displayed.custom_format = std::make_unique<cell::format>(nana::color{}, nana::color{color});
+	item.text(column, std::move(displayed));
+}
+
+
 void widgets::Listbox::set_line_text(std::wstring url, qline_t text, bool post)
 {
 	if(std::this_thread::get_id() == main_thread_id)
@@ -448,7 +475,7 @@ void widgets::Listbox::set_line_text(std::wstring url, qline_t text, bool post)
 		{
 			for(size_t n = 0; n < text.size(); ++n)
 				if(!text[n].empty())
-					item.text(n+1, text[n]);
+					set_queue_cell(item, n + 1, std::move(text[n]));
 		}
 	}
 	else if(!force_no_thread_safe_ops_ && no_thread_safe_ops && !*no_thread_safe_ops)
@@ -537,6 +564,8 @@ void Listbox::refresh_theme()
 		scheme().item_highlighted = theme::lbhilite.blend(colors::dark_grey, .25 - c / 2);
 		dw.clear();
 	}
+	const bool palette_changed = status_palette_dark != theme::is_dark();
+	status_palette_dark = theme::is_dark();
 	auto_draw(false);
 	for(size_t cat {0}; cat < size_categ(); cat++)
 	{
@@ -548,6 +577,7 @@ void Listbox::refresh_theme()
 				el.fgcolor(theme::list_check_highlight_fg);
 			}
 			else el.fgcolor(theme::lbfg);
+			if(palette_changed && el.value_ptr<lbqval_t>()) set_queue_cell(el, 3, el.text(3));
 		}
 	}
 	auto_draw(true);

@@ -65,12 +65,31 @@ namespace queue_columns
 		return value;
 	}
 
+	enum class status_color { normal, active, complete, error, stopped };
+
+	inline status_color color_for_status(std::string_view text)
+	{
+		if(text == "done") return status_color::complete;
+		if(text == "error") return status_color::error;
+		if(text.starts_with("stopped")) return status_color::stopped;
+		if(text == "getting data" || text == "started" || text == "downloading" ||
+			text == "processing" || text.find('%') != text.npos)
+			return status_color::active;
+		return status_color::normal;
+	}
+
+	inline bool waiting_to_download(std::string_view text)
+	{
+		return text == "queued" || text == "getting data";
+	}
+
 	inline std::optional<double> magnitude(size_t col, std::string_view s)
 	{
 		if(col == 3)
 		{
 			if(s == "queued") return 0;
-			if(s == "started" || s.starts_with("downloading")) return 100;
+			if(s == "getting data") return 50;
+			if(s == "started" || s == "processing" || s.starts_with("downloading")) return 100;
 			if(s.find('%') != s.npos)
 			{
 				auto end = s.find('%'), start = s.find_last_not_of("0123456789.", end-1);

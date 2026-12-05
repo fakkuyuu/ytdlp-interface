@@ -23,4 +23,10 @@ int main()
 	assert(channel({{"channel","A"},{"uploader","B"}})=="A");
 	assert(channel({{"uploader","B"}})=="B");
 	assert(now().size()==16);
+	for(auto status : {"getting data", "started", "downloading", "processing", "[1/3] 42.5%"})
+		assert(color_for_status(status) == status_color::active);
+	assert(color_for_status("stopped (42.5%)") == status_color::stopped);
+	assert(color_for_status("queued") == status_color::normal && color_for_status("skip") == status_color::normal);
+	assert(color_for_status("done") == status_color::complete && color_for_status("error") == status_color::error);
+	assert(waiting_to_download("getting data") && !waiting_to_download("started"));
 }

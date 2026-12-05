@@ -185,7 +185,7 @@ void GUI::queue_make_listbox()
 						auto item {lb.at(n)}, prev_item {lb.at(n - 1)};
 						const auto &val {prev_item.value<lbqval_t>()};
 						item.value(val);
-						for(size_t i = 1; i < lbq.column_size(); ++i) item.text(i, prev_item.text(i));
+						for(size_t i = 1; i < lbq.column_size(); ++i) lbq.set_queue_cell(item, i, prev_item.text(i));
 						item.check(prev_item.checked());
 						if(!conf.common_dl_options)
 							gpopt.caption("Download options for queue item #" + item.text(0));
@@ -222,7 +222,7 @@ void GUI::queue_make_listbox()
 						auto item {lb.at(n)}, next_item {lb.at(n + 1)};
 						const auto &val {next_item.value<lbqval_t>()};
 						item.value(val);
-						for(size_t i = 1; i < lbq.column_size(); ++i) item.text(i, next_item.text(i));
+						for(size_t i = 1; i < lbq.column_size(); ++i) lbq.set_queue_cell(item, i, next_item.text(i));
 						item.check(next_item.checked());
 						if(!conf.common_dl_options)
 							gpopt.caption("Download options for queue item #" + item.text(0));
@@ -255,7 +255,7 @@ void GUI::queue_make_listbox()
 				}
 				hovitem.value(selval);
 				hovitem.check(selcheck);
-				for(size_t i = 0; i < saved.size(); ++i) hovitem.text(i+1, saved[i]);
+				for(size_t i = 0; i < saved.size(); ++i) lbq.set_queue_cell(hovitem, i+1, saved[i]);
 				hovitem.select(true);
 				hovitem.fgcolor(dragging_color);
 				if(!conf.common_dl_options)
@@ -353,7 +353,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 				const auto text {item.text(3)};
 				if(text == "done")
 					completed.push_back(item.value<lbqval_t>().url);
-				else if(text.find("stopped") == -1 && text.find("queued") == -1 && text.find("error") == -1 && text.find("skip") == -1)
+				else if(text.find("stopped") == -1 && !queue_columns::waiting_to_download(text) && text.find("error") == -1 && text.find("skip") == -1)
 					stoppable.push_back(item);
 				else startable.push_back(item);
 			}
@@ -545,8 +545,8 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 				{
 					item.check(!item.checked());
 					if(item.checked())
-						item.text(3, "skip");
-					else item.text(3, "queued");
+						lbq.set_queue_cell(item, 3, "skip");
+					else lbq.set_queue_cell(item, 3, "queued");
 					lbq.refresh_theme();
 					taskbar_overall_progress();
 				}).checked(item.checked());
@@ -701,7 +701,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 					check = !check;
 					for(auto item : src)
 					{
-						item.text(3, check ? "skip" : "queued");
+						lbq.set_queue_cell(item, 3, check ? "skip" : "queued");
 						item.check(check);
 					}
 					lbq.refresh_theme();
@@ -717,7 +717,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 						lbq.auto_draw(false);
 						for(auto item : startables_not_done)
 						{
-							item.text(3, "skip");
+							lbq.set_queue_cell(item, 3, "skip");
 							item.check(true);
 						}
 						lbq.refresh_theme();
@@ -731,7 +731,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 						lbq.auto_draw(false);
 						for(auto item : skippers)
 						{
-							item.text(3, "queued");
+							lbq.set_queue_cell(item, 3, "queued");
 							item.check(false);
 						}
 						lbq.refresh_theme();
@@ -745,12 +745,12 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 						lbq.auto_draw(false);
 						for(auto item : startables_not_done)
 						{
-							item.text(3, "skip");
+							lbq.set_queue_cell(item, 3, "skip");
 							item.check(true);
 						}
 						for(auto item : skippers)
 						{
-							item.text(3, "queued");
+							lbq.set_queue_cell(item, 3, "queued");
 							item.check(false);
 						}
 						lbq.refresh_theme();
@@ -1230,7 +1230,7 @@ void GUI::apply_removal_history()
 				if(cols[10].empty()) cols[10] = "---";
 				if(done) cols[2] = "done";
 				else if(cols[2] != "skip" && cols[2] != "error" && !cols[2].starts_with("stopped")) cols[2] = "queued";
-				for(size_t i = 0; i < cols.size(); ++i) item.text(i + 1, cols[i]);
+				for(size_t i = 0; i < cols.size(); ++i) lbq.set_queue_cell(item, i + 1, cols[i]);
 				item.check(cols[2] == "skip");
 				item.fgcolor(item.checked() ? ::widgets::theme::list_check_highlight_fg : lbq.fgcolor());
 				if(done) restored_completed.insert(wide);

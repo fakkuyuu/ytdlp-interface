@@ -875,7 +875,7 @@ void GUI::make_message_handlers()
 			{
 			case YTDLP_POSTPROCESS:
 				if(bottoms.at(url).started)
-					item.text(3, "processing");
+					lbq.set_queue_cell(item, 3, "processing");
 				else return true;
 				if(conf.cb_lengthyproc && bottoms.contains(url) && !bottoms.at(url).is_playlist())
 				{
@@ -899,7 +899,7 @@ void GUI::make_message_handlers()
 				break;
 
 			case YTDLP_DOWNLOAD:
-				item.text(3, "downloading");
+				lbq.set_queue_cell(item, 3, "downloading");
 				break;
 			}
 		}
