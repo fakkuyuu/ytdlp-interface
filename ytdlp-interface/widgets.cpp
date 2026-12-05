@@ -1,4 +1,5 @@
-﻿#include "widgets.hpp"
+﻿#include "gui.hpp"
+#include "queue_status_cell.hpp"
 #include "util.hpp"
 #include <codecvt>
 #include <Windows.h>
@@ -439,6 +440,19 @@ nana::listbox::item_proxy Listbox::at(const index_pair &abs_pos)
 }
 
 
+void widgets::Listbox::set_queue_cell(item_proxy item, size_t column, std::string value)
+{
+	if(sort_col() == column) mark_rows_dirty();
+	if(column != 3)
+	{
+		item.text(column, std::move(value));
+		return;
+	}
+
+	item.text(column, queue_columns::status_cell(std::move(value), GUI::conf.queue_colors.colors(theme::is_dark())));
+}
+
+
 void widgets::Listbox::set_line_text(std::wstring url, qline_t text, bool post)
 {
 	if(std::this_thread::get_id() == main_thread_id)
@@ -446,9 +460,16 @@ void widgets::Listbox::set_line_text(std::wstring url, qline_t text, bool post)
 		auto item {item_from_value(url)};
 		if(item != empty_item)
 		{
-			for(int n{0}; n<8; n++)
-				if(!text[n].empty())
-					item.text(n+1, text[n]);
+			queue_columns::apply_line(*this, drawing_enabled, text, [&](size_t col, std::string value)
+			{
+				if(col == 3 && value == "skip")
+				{
+					if(!item.checked()) item.check(true);
+					if(item.fgcolor() != theme::list_check_highlight_fg)
+						item.fgcolor(theme::list_check_highlight_fg);
+				}
+				set_queue_cell(item, col, std::move(value));
+			});
 		}
 	}
 	else if(!force_no_thread_safe_ops_ && no_thread_safe_ops && !*no_thread_safe_ops)
@@ -490,7 +511,10 @@ void widgets::Listbox::set_item_bg(std::wstring url, nana::color bg)
 	{
 		auto item {item_from_value(url)};
 		if(item != empty_item)
-			item.bgcolor(bg);
+		{
+			item.value<lbqval_t>().metadata_wait_highlight = bg != theme::lbbg;
+			mark_rows_dirty();
+		}
 	}
 	else if(!force_no_thread_safe_ops_ && no_thread_safe_ops && !*no_thread_safe_ops)
 		SendMessage(hwnd_parent, WM_LBQ_ITEMBG, reinterpret_cast<WPARAM>(&url), reinterpret_cast<LPARAM>(&bg));
@@ -500,7 +524,10 @@ void widgets::Listbox::set_item_bg(std::wstring url, nana::color bg)
 void widgets::Listbox::auto_draw(bool enable) noexcept
 {
 	if(std::this_thread::get_id() == main_thread_id)
-		return listbox::auto_draw(enable);
+	{
+		drawing_enabled = enable;
+		listbox::auto_draw(enable);
+	}
 	else if(!force_no_thread_safe_ops_ && no_thread_safe_ops && !*no_thread_safe_ops)
 		SendMessage(hwnd_parent, WM_LBQ_AUTODRAW, enable, 0);
 }
@@ -537,11 +564,19 @@ void Listbox::refresh_theme()
 		scheme().item_highlighted = theme::lbhilite.blend(colors::dark_grey, .25 - c / 2);
 		dw.clear();
 	}
+	const auto &palette = GUI::conf.queue_colors.colors(theme::is_dark());
+	const bool palette_changed = displayed_palette != palette;
+	displayed_palette = palette;
 	auto_draw(false);
 	for(size_t cat {0}; cat < size_categ(); cat++)
 	{
 		for(auto el : listbox::at(cat))
 		{
+			if(el.value_ptr<lbqval_t>())
+			{
+				if(palette_changed) set_queue_cell(el, 3, el.text(3));
+				continue;
+			}
 			el.bgcolor(theme::lbbg);
 			if(el.checked() && hilite_checked)
 			{
@@ -551,6 +586,35 @@ void Listbox::refresh_theme()
 		}
 	}
 	auto_draw(true);
+	mark_rows_dirty();
+	refresh_queue_rows();
+}
+
+void widgets::Listbox::refresh_queue_rows()
+{
+	if(!rows_dirty) return;
+	rows_dirty = false;
+	const auto &options = GUI::conf.queue_colors;
+	const auto &palette = theme::is_dark() ? options.dark : options.light;
+	const auto stripe = queue_columns::alternate_background(palette, theme::lbbg, theme::lbfg);
+	bool changed = false;
+	queue_columns::for_each_display_row(*this, [&](item_proxy item, size_t pos)
+	{
+		auto value = item.value_ptr<lbqval_t>();
+		if(!value) return;
+		const bool alternate = options.alternate_rows && pos % 2 != 0;
+		auto bg = value->metadata_wait_highlight ? theme::list_check_highlight_bg :
+			(alternate ? stripe : theme::lbbg);
+		auto fg = theme::lbfg;
+		if(alternate && !value->metadata_wait_highlight && palette[queue_appearance::stripe] != queue_appearance::automatic)
+			fg = queue_columns::readable_text(bg);
+		if(item.checked() && hilite_checked) fg = theme::list_check_highlight_fg;
+		if(item.bgcolor() == bg && item.fgcolor() == fg) return;
+		if(!changed) { auto_draw(false); changed = true; }
+		item.bgcolor(bg);
+		item.fgcolor(fg);
+	});
+	if(changed) auto_draw(true);
 }
 
 unsigned widgets::Listbox::fit_column_content()
@@ -1560,16 +1624,7 @@ void inline_widget::set(const value_type &value)
 				auto pimg {lb->at(pos_).value<lbqval_t>().pimg};
 				if(pimg) pic.load(*pimg);
 			}
-			if(lb->column_at(1).visible())
-			{
-				const auto w {lb->column_at(1).width()};
-				if(w == util::scale(30))
-					conf = 1;
-				else if(w == util::scale(130))
-					conf = 3;
-				else conf = 2;
-			}
-			else conf = 0;
+			conf = GUI::conf.col_site_icon + 2 * GUI::conf.col_site_text;
 			if(conf > 1)
 				text.show();
 			else text.hide();

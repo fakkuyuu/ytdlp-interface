@@ -1,12 +1,57 @@
 ﻿#include "gui.hpp"
+#include "queue_access.hpp"
+#include "queue_columns.hpp"
 #include "icons.hpp"
 
 #include <regex>
+#include <cmath>
+#include <set>
 #include <codecvt>
 #include <algorithm>
 #include <nana/system/platform.hpp>
 #include <sys/types.h>
 #include <sys/stat.h>
+
+namespace
+{
+	double positive_value(const nlohmann::json &info, const char *key)
+	{
+		const auto it = info.find(key);
+		if(it == info.end() || !it->is_number()) return 0;
+		const auto value = it->get<double>();
+		return value > 0 && std::isfinite(value) ? value : 0;
+	}
+
+	std::string queue_filesize(const nlohmann::json &info)
+	{
+		auto format = [](double bytes, bool estimate) -> std::string
+		{
+			if(bytes < 1 || !(bytes < std::ldexp(1.0, 64))) return "---";
+			return (estimate ? "~" : "") + util::int_to_filesize(static_cast<std::uint64_t>(bytes), false);
+		};
+		if(auto bytes = positive_value(info, "filesize")) return format(bytes, false);
+		if(auto bytes = positive_value(info, "filesize_approx")) return format(bytes, true);
+
+		const auto duration = positive_value(info, "duration");
+		const auto live = info.find("is_live");
+		const bool estimate_from_rate = duration && !(live != info.end() && *live == true);
+		const auto streams = info.find("requested_formats");
+		double bytes = 0;
+		if(streams != info.end() && streams->is_array() && !streams->empty())
+		{
+			for(const auto &stream : *streams)
+			{
+				double part = positive_value(stream, "filesize");
+				if(!part) part = positive_value(stream, "filesize_approx");
+				if(!part && estimate_from_rate) part = duration * positive_value(stream, "tbr") * 125;
+				if(!part) return "---";
+				bytes += part;
+			}
+		}
+		else if(estimate_from_rate) bytes = duration * positive_value(info, "tbr") * 125;
+		return format(bytes, true);
+	}
+}
 
 settings_t GUI::conf;
 std::unordered_map<std::string, settings_t> GUI::conf_presets;
@@ -63,48 +108,32 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 	tqueue.interval(std::chrono::milliseconds {350});
 	tqueue.elapse([this]
 	{
-		if(conf.cb_clear_done)
+		if(!thr_queue_remove.joinable() && !queue_menu_open && metadata_activity_changed.exchange(false))
 		{
-			std::vector<std::wstring> completed;
-
-			for(size_t cat {0}; cat < lbq.size_categ(); cat++)
+			for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
 				for(auto item : lbq.at(cat))
 				{
-					const auto text {item.text(3)};
-					if(text == "done")
-						completed.push_back(item.value<lbqval_t>().url);
+					const auto status = item.text(3);
+					if(!queue_columns::waiting_to_download(status)) continue;
+					const auto &url = item.value<lbqval_t>().url;
+					if(!bottoms.contains(url)) continue;
+					const char *display = bottoms.at(url).fetching_metadata ? "getting data" : "queued";
+					if(status != display) lbq.set_queue_cell(item, 3, display);
 				}
-
-			if(!completed.empty())
-			{
-				lbq.auto_draw(false);
-				autostart_next_item = false;
-				for(auto &url : completed)
-				{
-					if(!bottoms.at(url).dl_thread.joinable())
-					{
-						auto item {lbq.item_from_value(url)};
-						if(item != lbq.empty_item)
-							queue_remove_item(url, false);
-					}
-				}
-				autostart_next_item = true;
-				auto sel {lbq.selected()};
-				if(sel.size() > 1)
-					for(auto n {1}; n < sel.size(); n++)
-						lbq.at(sel[n]).select(false);
-				lbq.auto_draw(true);
-				queue_save();
-				if(!queue_panel.visible())
-				{
-					show_output();
-					api::refresh_window(*this);
-				}
-			}
 		}
+		if(!thr_queue_remove.joinable()) lbq.refresh_queue_rows();
+		apply_removal_history();
+		if(queue_loaded && history_dirty) refresh_history_controls();
+		if(conf.cb_clear_done && !thr_queue_remove.joinable())
+			for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
+				for(auto item : lbq.at(cat))
+					if(item.text(3) == "done" && !restored_completed.contains(item.value<lbqval_t>().url))
+						completed_to_clear.insert(item.value<lbqval_t>().url);
+		clear_completed_items();
 		if(!lbq_url_to_select.empty())
 		{
-			lbq.item_from_value(lbq_url_to_select).select(true);
+			auto item = lbq.item_from_value(lbq_url_to_select);
+			if(item != lbq.empty_item) item.select(true);
 			lbq_url_to_select.clear();
 		}
 		if(start_suspend_fm)
@@ -112,11 +141,28 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 			start_suspend_fm = false;
 			fm_suspend();
 		}
-		if(save_queue)
-		{
-			save_queue = false;
+		if(save_queue.exchange(false))
 			queue_save();
-			//queue_save_data(50);
+		if(queue_write_failed && !queue_write_warning_shown)
+		{
+			queue_write_warning_shown = true;
+			tmsg_parent = *this;
+			tmsg_title = "Queue recovery";
+			tmsg_text = "Some queue changes could not be saved.\n\n" + queue_storage::error_message();
+		}
+		if(queue_autostart_pending && !loading_cached_items)
+		{
+			queue_autostart_pending = false;
+			for(size_t cat {0}; cat < lbq.size_categ(); cat++)
+				for(auto item : lbq.at(cat))
+				{
+					const auto status {item.text(3)};
+					if(queue_columns::waiting_to_download(status) || status.starts_with("stopped"))
+					{
+						on_btn_dl(item.value<lbqval_t>());
+						return;
+					}
+				}
 		}
 	});
 	tqueue.start();
@@ -155,12 +201,10 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 	t_load_qitem_data.elapse([this]
 	{
 		t_load_qitem_data.stop();
-		if(fs::exists(infopath))
-			fm_loading();
-		else init_qitems();
+		init_qitems();
 
 		if(!conf.url_passed_as_arg.empty())
-			add_url(conf.url_passed_as_arg, false, false);
+			add_url(conf.url_passed_as_arg);
 	});
 	t_load_qitem_data.start();
 
@@ -257,6 +301,13 @@ bool GUI::process_queue_item(std::wstring url)
 		bottom.idx_error = 0;
 		taskbar_overall_progress();
 		auto item {lbq.item_from_value(url)};
+		if(item.text(3) == "done" || item.text(3) == "error")
+		{
+			if(!queue_store().clear_done(nana::to_utf8(url)))
+				queue_write_failed = true;
+			lbq.set_line_text(url, {"", "", "queued", "", "", "", "", ""}, false);
+			queue_save();
+		}
 		if(item.checked())
 		{
 			item.check(false);
@@ -598,11 +649,18 @@ bool GUI::process_queue_item(std::wstring url)
 				+ L" " + strhwnd + L" \\\"" + url + L"\\\"\" ";
 		}
 		fs::path tempfile;
-		if(!bottom.is_ytplaylist && !bottom.is_ytchan && !bottom.is_bcplaylist)
+		std::error_code temp_error;
+		auto tempdir = fs::temp_directory_path(temp_error);
+		wchar_t receipt[MAX_PATH] {};
+		if(!temp_error && GetTempFileNameW(tempdir.c_str(), L"ytd", 0, receipt))
 		{
-			tempfile = fs::temp_directory_path() / std::tmpnam(nullptr);
-			cmd += L"--print-to-file after_move:filepath " + tempfile.wstring();
+			tempfile = receipt;
+			cmd += L"--print-to-file after_move:filepath \"" + tempfile.wstring() + L"\" ";
 		}
+		const bool collection = bottom.is_ytplaylist || bottom.is_ytchan || bottom.is_bcplaylist ||
+			bottom.is_scplaylist || bottom.is_gen_playlist || bottom.is_bcchan || bottom.is_yttab;
+		const auto expected_files = collection ? bottom.playlist_selected() : 1;
+
 		std::wstring cmd2;
 
 		auto wstr {bottom.outpath.wstring()};
@@ -675,8 +733,13 @@ bool GUI::process_queue_item(std::wstring url)
 		if(tbpipe.current() == url)
 			tbpipe.clear();
 
-		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url]
+		if(bottom.queue_info_ready)
+			queue_save_item(bottom, {item.text(1), item.text(2), "queued", "---",
+				item.text(5), item.text(6), item.text(7), item.text(8)});
+
+		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url, expected_files, collection]
 		{
+			queue_access::worker access;
 			working = true;
 			auto ca {tbpipe.colored_area_access()};
 			bool ca_change {false};
@@ -772,9 +835,7 @@ bool GUI::process_queue_item(std::wstring url)
 						text = "[" + std::to_string(playlist_completed + 1) + " of " + std::to_string(playlist_total) + "]\t" + text;
 					if(current)
 					{
-						thread_local std::string caption;
-						caption = text;
-						PostMessage(hwnd, WM_PROGEX_CAPTION, reinterpret_cast<WPARAM>(&prog), reinterpret_cast<LPARAM>(&caption));
+						SendMessage(hwnd, WM_PROGEX_CAPTION, reinterpret_cast<WPARAM>(&prog), reinterpret_cast<LPARAM>(&text));
 					}
 					bottom.progtext = text;
 				}
@@ -895,39 +956,46 @@ bool GUI::process_queue_item(std::wstring url)
 			bottom.merger_path.clear();
 			bottom.download_path.clear();
 			auto outpath {bottom.outpath};
-			auto res {util::run_piped_process(cmd, &working, cb_append, cb_progress, &graceful_exit, tempfile.filename().string())};
+			const auto res {util::run_piped_process(cmd, &working, cb_append, cb_progress, &graceful_exit, tempfile.filename().string())};
 			bottom.received_procmsg = false;
-			if(!tempfile.empty() && fs::exists(tempfile))
+			std::set<fs::path> outputs;
+			bool paths_valid = true;
+			if(!tempfile.empty())
 			{
-				if(std::ifstream is {tempfile, std::ios::binary | std::ios::ate})
+				std::ifstream input {tempfile, std::ios::binary};
+				std::string line;
+				while(std::getline(input, line))
 				{
-					auto size {is.tellg()};
-					std::string str (size, '\0');
-					is.seekg(0);
-					if(is.read(&str.front(), size))
+					if(!line.empty() && line.back() == '\r') line.pop_back();
+					try
 					{
-						while(str.find_last_of("\r\n") != -1)
-							str.pop_back();
-						bottom.printed_path = fs::u8path(str);
+						auto path = fs::u8path(line);
+						std::error_code ec;
+						if(!fs::is_regular_file(path, ec) || !fs::file_size(path, ec) || ec)
+							paths_valid = false;
+						else outputs.insert(path.lexically_normal());
 					}
+					catch(const fs::filesystem_error &) { paths_valid = false; }
 				}
+				paths_valid = paths_valid && input.eof() && !input.bad();
+				input.close();
 				std::error_code ec;
 				fs::remove(tempfile, ec);
 			}
-			else if((bottom.is_ytplaylist || bottom.is_gen_playlist) && bottom.playlist_info.contains("title") && bottom.playlist_info["title"] != nullptr)
-			{
-				bottom.printed_path = bottom.outpath / bottom.playlist_info["title"].get<std::string>();
-			}
-			else if(bottom.is_bcplaylist)
-			{
-				// todo
-			}
+			if(!outputs.empty())
+				bottom.printed_path = collection ? outputs.begin()->parent_path() : *outputs.begin();
+			const bool verified = working && res != "failed" && paths_valid && expected_files > 0 &&
+				outputs.size() == static_cast<size_t>(expected_files);
+			if(verified && !queue_store().mark_done(nana::to_utf8(url)))
+				queue_write_failed = true;
+			if(working && res != "failed" && !verified)
+				tbpipe.append(url, "\n[GUI] Output files could not be confirmed. Keeping this item in the queue.\n");
 
 			if(working && bottoms.index(url) > 0)
 			{
 				if(bottom.timer_proc.started())
 					bottom.timer_proc.stop();
-				if(res == "failed")
+				if(!verified)
 				{
 					lbq.set_line_text(url, {"", "", "error", "", "", "", "", ""});
 					auto progtext {prog.nana::progress::caption()};
@@ -948,6 +1016,7 @@ bool GUI::process_queue_item(std::wstring url)
 					}
 				}
 				else lbq.set_line_text(url, {"", "", "done", " ", "", "", "", ""});
+				save_queue = true;
 
 				taskbar_overall_progress();
 				if(i_taskbar && lbq.item_count() == 1)
@@ -1030,7 +1099,7 @@ bool GUI::process_queue_item(std::wstring url)
 }
 
 
-void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
+void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, bool restoring, nlohmann::json *batch, std::optional<bool> cached)
 {
 	using namespace nana;
 
@@ -1045,6 +1114,24 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 		auto &bottom {bottoms.add(url)};
 		if(!refresh)
 		{
+			const auto key = to_utf8(url);
+			if(!restoring) conf.queue_added_dates[key] = queue_columns::now();
+			const auto date = conf.queue_added_dates.find(key);
+			const std::string added = date == conf.queue_added_dates.end() ? "---" : date->second;
+			lbq.item_from_value(url).text(11, added);
+			if(!restoring && !queue_store().reset(to_utf8(url)))
+				queue_write_failed = true;
+			if(!restoring)
+			{
+				qline_t cols {"...", "...", "queued", "...", "...", "...", "...", "..."};
+				cols[10] = added;
+				nlohmann::json entry {{"url", to_utf8(url)}, {"category", cat ? lbq.at(cat).text() : ""},
+					{"category_index", cat}, {"position", lbq.at(cat).size() - 1}, {"columns", cols}, {"data", nullptr}};
+				if(batch) batch->push_back(std::move(entry));
+				else record_additions(nlohmann::json::array({std::move(entry)}));
+			}
+			if(saveq)
+				queue_save();
 			if(lbq.selected().empty())
 			{
 				SendMessage(hwnd, WM_LBQ_SELECT, reinterpret_cast<LPARAM>(&url), true);
@@ -1053,23 +1140,32 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 		}
 		else
 		{
+			bottom.queue_info_ready = false;
 			bottom.vidinfo.clear();
 			bottom.playlist_info.clear();
 		}
 
 		bottom.working_info = true;
+		const bool has_data {restoring && (cached ? *cached : queue_store().has_data(to_utf8(url)))};
+		if(has_data)
+			++loading_cached_items;
 
-		bottom.info_thread = std::thread([&, url, refresh, saveq]
+		bottom.info_thread = std::thread([&, url, has_data]
 		{
+			queue_access::worker access;
 			total_info_threads++;
 			bottom.info_thread_id = GetCurrentThreadId();
-			const bool has_data {!unfinished_qitems_data.empty() && unfinished_qitems_data.contains(to_utf8(url))};
 
 			while(active_info_threads >= (has_data ? number_of_processors : conf.max_data_threads))
 			{
-				Sleep(100);
+				{
+					queue_access::idle_wait idle;
+					Sleep(100);
+				}
 				if(!bottom.working_info)
 				{
+					if(has_data)
+						--loading_cached_items;
 					total_info_threads--;
 					return;
 				}
@@ -1080,66 +1176,69 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 			auto favicon_url {lbq.favicon_url_from_value(url)};
 			if(!favicon_url.empty())
 			{
-				const auto &working {bottom.working_info};
-				std::function<void(paint::image&)> cbfn = [favicon_url, url, &working, this](paint::image &img)
+				std::function<void(paint::image&)> cbfn = [url, this](paint::image &img)
 				{
-					if(working && !g_exiting && !lbq.force_no_thread_safe_ops())
-					{
-						auto item {lbq.item_from_value(url)};
-						if(item != lbq.empty_item)
-						{
-							item.value<lbqval_t>().pimg = &img;
-							PostMessage(hwnd, WM_REFRESH, reinterpret_cast<WPARAM>(lbq.handle()), 0);
-						}
-					}
+					if(!g_exiting)
+						SendMessage(hwnd, WM_QUEUE_FAVICON, reinterpret_cast<WPARAM>(&url), reinterpret_cast<LPARAM>(&img));
 				};
 				favicons[favicon_url].add(favicon_url, cbfn);
 			}
 
+			bool restored {false};
 			if(has_data)
 			{
-				const auto url8 {to_utf8(url)};
-				const auto &j {unfinished_qitems_data[url8]};
-				bottom.from_json(j);
-				auto item {lbq.item_from_value(url)};
-				if(item != lbq.empty_item && item.selected())
-					bottoms.show(url);
-				if(j.contains("columns"))
+				auto j = queue_store().read_data(to_utf8(url));
+				try
 				{
+					if(!j.contains("vidinfo") && !j.contains("playlist_info"))
+						throw std::invalid_argument {"Missing cached media information"};
+					auto cached_columns = j.contains("columns") ? std::move(j.at("columns")) : nlohmann::json{};
+					bottom.from_json(std::move(j));
 					auto item {lbq.item_from_value(url)};
-					auto website {j["columns"]["website"].get<std::string>()};
-					std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> u16conv;
-					auto media_title {bottom.media_title};
-					if(conf.cb_display_custom_filenames && !bottom.outfile.empty())
-						media_title = bottom.outfile.filename().string();
-					else if(!is_utf8(media_title))
+					if(item != lbq.empty_item && item.selected())
+						bottoms.show(url);
+					if(!cached_columns.is_null())
 					{
-						std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> u16conv;
-						auto u16str {u16conv.from_bytes(media_title)};
-						std::wstring wstr(u16str.size(), L'\0');
-						memcpy(&wstr.front(), &u16str.front(), wstr.size() * 2);
-						std::wstring_convert<std::codecvt_utf8<wchar_t>> u8conv;
-						media_title = u8conv.to_bytes(wstr);
+						const auto &columns = cached_columns;
+						auto website {columns.value("website", std::string {"---"})};
+						auto media_title {bottom.media_title};
+						if(conf.cb_display_custom_filenames && !bottom.outfile.empty())
+							media_title = bottom.outfile.filename().string();
+						else if(!is_utf8(media_title))
+						{
+							std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> u16conv;
+							auto u16str {u16conv.from_bytes(media_title)};
+							std::wstring wstr(u16str.size(), L'\0');
+							memcpy(&wstr.front(), &u16str.front(), wstr.size() * 2);
+							std::wstring_convert<std::codecvt_utf8<wchar_t>> u8conv;
+							media_title = u8conv.to_bytes(wstr);
+						}
+						if(media_title.empty())
+							media_title = columns.value("title", std::string {"!!! failed to restore the media title !!!"});
+						auto status {columns.value("status", std::string {"queued"})};
+						if(status != "skip" && status != "error" && !status.starts_with("stopped"))
+							status = "queued";
+						auto eta {columns.value("eta", std::string {"---"})};
+						auto format {columns.value("format", std::string {"---"})};
+						auto format_note {columns.value("format_note", std::string {"---"})};
+						auto ext {columns.value("ext", std::string {"---"})};
+						auto fsize {columns.value("fsize", std::string {"---"})};
+						if((fsize.empty() || fsize == "---" || fsize == "...") && !bottom.use_strfmt && bottom.playlist_info.empty())
+							fsize = queue_filesize(bottom.vidinfo);
+						lbq.set_line_text(url, {website, media_title, status, eta, format, format_note, ext, fsize, queue_columns::channel(bottom.playlist_info.empty() ? bottom.vidinfo : bottom.playlist_info),
+							queue_columns::upload_date(bottom.playlist_info.empty() ? bottom.vidinfo : bottom.playlist_info)}, false);
 					}
-					if(media_title.empty())
-					{
-						if(j["columns"].contains("title"))
-							media_title = j["columns"]["title"].get<std::string>();
-						else media_title = "!!! failed to restore the media title !!!";
-					}
-					auto status {j["columns"]["status"].get<std::string>()};
-					auto format {j["columns"]["format"].get<std::string>()},
-						format_note {j["columns"]["format_note"].get<std::string>()},
-						ext = j["columns"]["ext"].get<std::string>(),
-						fsize = j["columns"]["fsize"].get<std::string>();
-					std::string eta {"---"};
-					if(j["columns"].contains("eta"))
-						eta = j["columns"]["eta"].get<std::string>();
-					lbq.set_line_text(url, {website, media_title, status, eta, format, format_note, ext, fsize}, false);
+					bottom.queue_info_ready = true;
+					restored = true;
 				}
-				unfinished_qitems_data.erase(url8);
+				catch(const std::exception &)
+				{
+					bottom.vidinfo.clear();
+					bottom.playlist_info.clear();
+				}
+				--loading_cached_items;
 			}
-			else if(bottoms.contains(url))
+			if(!restored && bottoms.contains(url))
 			{
 				if(total_info_threads > active_info_threads)
 					lbq.set_item_bg(url, ::widgets::theme::list_check_highlight_bg);
@@ -1185,6 +1284,15 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 					cookies = L" --cookies \"" + conf.cookies_path.wstring() + L"\" ";
 
 				std::string media_info, media_website {"---"}, media_title, eta {"---"}, format_id {"---"}, format_note {"---"}, ext {"---"}, filesize {"---"};
+				auto read_media_info = [&](const std::wstring &cmd)
+				{
+					bottom.fetching_metadata = true;
+					metadata_activity_changed = true;
+					auto result = util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info);
+					bottom.fetching_metadata = false;
+					metadata_activity_changed = true;
+					return result;
+				};
 				auto json_error = [&](const nlohmann::detail::exception &e)
 				{
 					media_title = "Can't parse the JSON data produced by yt-dlp! See output for details.";
@@ -1219,7 +1327,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 						if(conf.cb_proxy && !conf.proxy.empty())
 							cmd = L" --proxy " + conf.proxy + cmd;
 						bottom.cmdinfo = conf.ytdlp_path.filename().wstring() + cmd;
-						media_info = util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info);
+						media_info = read_media_info(cmd);
 						if(bottoms.contains(url))
 						{
 							if(!bottom.working_info)
@@ -1277,7 +1385,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 									}
 									std::string URL {jpl[0]["url"]};
 									cmd = L" --no-warnings -j " + qjs + cookies + fmt_sort + to_wstring(URL);
-									media_info = {util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info)};
+									media_info = {read_media_info(cmd)};
 									if(!bottom.working_info)
 									{
 										bottom.vidinfo.clear();
@@ -1311,7 +1419,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 						if(conf.cb_proxy && !conf.proxy.empty())
 							cmd = L" --proxy " + conf.proxy + cmd;
 						bottom.cmdinfo = conf.ytdlp_path.filename().wstring() + cmd;
-						media_info = util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info);
+						media_info = read_media_info(cmd);
 						if(bottoms.contains(url))
 						{
 							if(!bottom.working_info)
@@ -1332,8 +1440,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 									auto strtime {media_info.substr(pos + 30, media_info.rfind('.') - pos - 30)};
 									lbq.set_line_text(url, {"youtube.com", "[live event scheduled to begin in " + strtime + ']', "---", "---", "---", "---", "---"});
 									bottom.vidinfo.clear();
-									if(--active_info_threads == 0)
-										queue_save();
+									save_queue = true;
 									if(bottom.working_info && bottom.info_thread.joinable())
 										bottom.info_thread.detach();
 									lbq.set_item_bg(url, ::widgets::theme::lbbg);
@@ -1374,7 +1481,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 					if(conf.cb_proxy && !conf.proxy.empty())
 						cmd += L" --proxy " + conf.proxy + cmd;
 					bottom.cmdinfo = conf.ytdlp_path.filename().wstring() + cmd;
-					media_info = util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info);
+					media_info = read_media_info(cmd);
 					if(bottoms.contains(url))
 					{
 						if(!bottom.working_info)
@@ -1424,7 +1531,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 							{
 								std::string URL {bottom.playlist_info["entries"][0]["url"]};
 								cmd = L" --no-warnings -j " + cookies + fmt_sort + to_wstring(URL);
-								media_info = {util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info)};
+								media_info = {read_media_info(cmd)};
 								if(!bottom.working_info)
 								{
 									bottom.vidinfo.clear();
@@ -1466,8 +1573,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 									vidsel_item.m = nullptr;
 								}
 
-								if(--active_info_threads == 0)
-									queue_save();
+								save_queue = true;
 								if(bottom.working_info && bottom.info_thread.joinable())
 									bottom.info_thread.detach();
 								lbq.set_item_bg(url, ::widgets::theme::lbbg);
@@ -1490,7 +1596,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 					if(conf.cb_proxy && !conf.proxy.empty())
 						cmd = L" --proxy " + conf.proxy + cmd;
 					bottom.cmdinfo = conf.ytdlp_path.filename().wstring() + cmd;
-					media_info = util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info);
+					media_info = read_media_info(cmd);
 					if(!bottom.working_info)
 					{
 						bottom.vidinfo.clear();
@@ -1537,7 +1643,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 									}
 									std::string URL {jpl[0]["url"]};
 									cmd = L" --no-warnings -j "+ cookies + fmt_sort + to_wstring(URL);
-									media_info = {util::run_piped_process(L'\"' + conf.ytdlp_path.wstring() + L'\"' + cmd, &bottom.working_info)};
+									media_info = {read_media_info(cmd)};
 									if(!bottom.working_info)
 									{
 										bottom.vidinfo.clear();
@@ -1633,26 +1739,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 									format_note = bottom.vidinfo["format_note"];
 								if(bottom.vidinfo_contains("ext"))
 									ext = bottom.vidinfo["ext"];
-								if(bottom.vidinfo_contains("filesize"))
-								{
-									auto fsize {bottom.vidinfo["filesize"].get<std::uint64_t>()};
-									filesize = util::int_to_filesize(fsize, false);
-								}
-								else if(bottom.vidinfo_contains("filesize_approx"))
-								{
-									auto fsize {bottom.vidinfo["filesize_approx"].get<std::uint64_t>()};
-									if(bottom.vidinfo_contains("requested_formats"))
-									{
-										auto &reqfmt {bottom.vidinfo["requested_formats"]};
-										if(reqfmt.size() == 2)
-										{
-											if(reqfmt[0].contains("filesize") && reqfmt[1].contains("filesize"))
-												filesize = '~' + util::int_to_filesize(fsize, false);
-											else filesize = "---";
-										}
-									}
-									else filesize = '~' + util::int_to_filesize(fsize, false);
-								}
+								filesize = queue_filesize(bottom.vidinfo);
 
 								if(!bottom.vidinfo.empty() && qurl == url)
 									show_btnfmt(true);
@@ -1670,7 +1757,11 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 
 							if(!g_exiting)
 							{
-								lbq.set_line_text(url, {media_website, media_title, "", eta, format_id, format_note, ext, filesize});
+								const auto &row_info = bottom.playlist_info.empty() ? bottom.vidinfo : bottom.playlist_info;
+								auto channel = queue_columns::channel(row_info), uploaded = queue_columns::upload_date(row_info);
+								queue_save_item(bottom, {media_website, media_title, "queued", eta, format_id, format_note, ext, filesize, channel, uploaded});
+								bottom.queue_info_ready = !bottom.vidinfo.empty() || !bottom.playlist_info.empty();
+								lbq.set_line_text(url, {media_website, media_title, "", eta, format_id, format_note, ext, filesize, channel, uploaded});
 
 								if(bottom.vidinfo_contains("id"))
 								{
@@ -1763,7 +1854,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat)
 			}
 			if(--active_info_threads == 0)
 			{
-				if(saveq) save_queue = true;
+				save_queue = true;
 				if(!items_initialized)
 				{
 					if(!g_exiting)
@@ -2370,7 +2461,7 @@ unsigned GUI::start_next_urls(std::wstring current_url)
 		{
 			std::vector<drawerbase::listbox::index_pair> preceding_startables;
 			auto current_item {lbq.item_from_value(current_url)};
-			auto current_pos {current_item != lbq.empty_item ? current_item.to_display() : index_pair{}};
+			auto current_pos {current_item != lbq.empty_item ? current_item.pos() : index_pair{}};
 			for(size_t cat {0}; cat < lbq.size_categ() && items_currently_downloading < conf.max_concurrent_downloads; cat++)
 			{
 				for(auto &item : lbq.at(cat))
@@ -2378,7 +2469,7 @@ unsigned GUI::start_next_urls(std::wstring current_url)
 					if(item == current_item)
 						continue;
 					auto status_text {item.text(3)};
-					if(status_text == "queued")
+					if(queue_columns::waiting_to_download(status_text))
 					{
 						auto pos {item.pos()};
 						if(pos.cat <= current_pos.cat && pos.item < current_pos.item)
@@ -2432,43 +2523,8 @@ void GUI::adjust_lbq_headers()
 
 	if(std::this_thread::get_id() == main_thread_id)
 	{
-		std::vector<size_t> cat_sizes {lbq.size_categ(), 0};
-		for(int catidx {0}; catidx < lbq.size_categ(); catidx++)
-			cat_sizes.push_back(lbq.at(catidx).size());
-		auto it {std::max_element(cat_sizes.begin(), cat_sizes.end())};
-		int largest_cat_size {0};
-		if(it != cat_sizes.end())
-			largest_cat_size = *it;
-
-		nana::label l {*this};
-		l.typeface(lbq.typeface());
-		l.caption(std::to_string(largest_cat_size));
-		const auto minw {l.measure(0).width};
-		const auto padding {scale(14)};
-		int col_zero_size {std::max(static_cast<int>(minw) + padding, scale(30))};
-
-		auto zero {col_zero_size},
-			one {scale(20 + !conf.col_site_text * 10) * conf.col_site_icon + scale(110) * conf.col_site_text},
-			three {scale(116)},
-			four {scale(80) * lbq.column_at(4).visible() + scale(16) * lbq_has_scrollbar()},
-			five {scale(130) * lbq.column_at(5).visible()},
-			six {scale(150) * lbq.column_at(6).visible()},
-			seven {scale(60) * lbq.column_at(7).visible()},
-			eight {scale(100) * lbq.column_at(8).visible()};
-
-		lbq.column_at(0).width(zero);
-
-		if(conf.col_site_icon || conf.col_site_text)
-		{
-			lbq.column_at(1).width(one);
-			lbq.column_at(1).text(conf.col_site_text ? "Website" : "");
-			if(!lbq.column_at(1).visible())
-				lbq.column_at(1).visible(true);
-		}
-		else lbq.column_at(1).visible(false);
-
-		const auto two_computed {lbq.size().width - (zero + one + three + four + five + six + seven + eight) - scale(9)};
-		lbq.column_at(2).width(two_computed);
+		lbq.column_at(1).text(conf.col_site_text ? "Website" : "");
+		lbq.column_at(1).visible(conf.col_site_text || conf.col_site_icon);
 	}
 	else PostMessage(hwnd, WM_LBQ_HEADERS, 0, 0);
 }
