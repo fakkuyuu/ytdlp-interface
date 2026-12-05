@@ -28,6 +28,11 @@ jobs:
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 tests\queue_columns.cpp /Fe:queue-columns-test.exe && queue-columns-test.exe"
+      - name: Verify unchanged saves and cache repair on Windows
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 tests\queue_save_unchanged.cpp /Fe:queue-save-test.exe && queue-save-test.exe queue-save-test-data"
       - uses: actions/upload-artifact@v4
         with:
           name: ytdlp-interface-windows-x64

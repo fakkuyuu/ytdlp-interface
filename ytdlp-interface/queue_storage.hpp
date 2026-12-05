@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -79,23 +80,43 @@ namespace queue_storage
 		return json::from_msgpack(bytes, true, false);
 	}
 
+	inline bool file_matches(const fs::path &path, std::string_view remaining)
+	{
+		std::ifstream file {path, std::ios::binary | std::ios::ate};
+		if(!file || file.tellg() != static_cast<std::streamoff>(remaining.size())) return false;
+		file.seekg(0);
+		char buffer[8192];
+		while(!remaining.empty())
+		{
+			const auto count = (std::min)(remaining.size(), sizeof buffer);
+			if(!file.read(buffer, count) || remaining.substr(0, count) != std::string_view(buffer, count))
+				return false;
+			remaining.remove_prefix(count);
+		}
+		return file.peek() == std::char_traits<char>::eof() && file.eof() && !file.bad();
+	}
+
 	inline bool write_json(const fs::path &path, const json &data, int indent = -1, bool item = false)
 	{
+		std::string bytes;
+		try { bytes = item ? dump_item(data) : data.dump(indent > 0 ? indent : -1); }
+		catch(const json::exception &e) { return report(path, e.what()); }
+
+		// Writers share the temporary filename. Compare and replace under the same lock.
+		static std::mutex write_mutex;
+		std::lock_guard<std::mutex> lock(write_mutex);
+		if(file_matches(path, bytes)) return true;
+
 		auto temporary = path;
 		temporary += ".tmp";
-		std::error_code ec;
 		std::ofstream file {temporary, std::ios::binary | std::ios::trunc};
 		if(!file) return report(temporary, "Opening temporary file, errno " + std::to_string(errno));
-		std::string failure;
-		try
-		{
-			if(item) file << dump_item(data);
-			else file << std::setw(indent > 0 ? indent : 0) << data;
-		}
-		catch(const json::exception &e) { failure = e.what(); }
+		file.write(bytes.data(), bytes.size());
 		file.close();
-		if(failure.empty() && !file) failure = "Writing temporary file, errno " + std::to_string(errno);
-		if(failure.empty())
+		std::string failure;
+		std::error_code ec;
+		if(!file) failure = "Writing temporary file, errno " + std::to_string(errno);
+		else
 		{
 			fs::rename(temporary, path, ec);
 			if(!ec) return true;
