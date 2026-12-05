@@ -65,10 +65,11 @@ namespace queue_columns
 		return value;
 	}
 
-	enum class status_color { normal, active, complete, error, stopped };
+	enum class status_color { normal, waiting, active, complete, error, stopped };
 
 	inline status_color color_for_status(std::string_view text)
 	{
+		if(text == "queued") return status_color::waiting;
 		if(text == "done") return status_color::complete;
 		if(text == "error") return status_color::error;
 		if(text.starts_with("stopped")) return status_color::stopped;

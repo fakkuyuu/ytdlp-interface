@@ -1,5 +1,5 @@
 ﻿#include "gui.hpp"
-#include "queue_columns.hpp"
+#include "queue_status_cell.hpp"
 #include "util.hpp"
 #include <codecvt>
 #include <Windows.h>
@@ -448,21 +448,7 @@ void widgets::Listbox::set_queue_cell(item_proxy item, size_t column, std::strin
 		return;
 	}
 
-	using queue_columns::status_color;
-	const bool dark = theme::is_dark();
-	const char *color = nullptr;
-	switch(queue_columns::color_for_status(value))
-	{
-	case status_color::active:   color = dark ? "#c8e8ff" : "#00568c"; break;
-	case status_color::complete: color = dark ? "#c3fac9" : "#106633"; break;
-	case status_color::error:    color = dark ? "#ffd6d6" : "#9c1824"; break;
-	case status_color::stopped:  color = dark ? "#ffe3b5" : "#864300"; break;
-	case status_color::normal:   break;
-	}
-	cell displayed {std::move(value)};
-	if(color)
-		displayed.custom_format = std::make_unique<cell::format>(nana::color{}, nana::color{color});
-	item.text(column, std::move(displayed));
+	item.text(column, queue_columns::status_cell(std::move(value), theme::is_dark()));
 }
 
 
