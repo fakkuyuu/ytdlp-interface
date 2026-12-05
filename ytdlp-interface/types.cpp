@@ -641,6 +641,7 @@ void settings_t::to_json(nlohmann::json &j) const
 {
 	using nana::to_utf8;
 
+	j["queue_appearance"] = queue_colors;
 	j["cb_custom_dark_theme"] = cb_custom_dark_theme;
 	j["cb_custom_light_theme"] = cb_custom_light_theme;
 	theme_dark.to_json(j["theme"]["dark"]);
@@ -775,6 +776,7 @@ void settings_t::from_json(const nlohmann::json &j)
 {
 	using nana::to_wstring;
 
+	if(j.contains("queue_appearance")) j.at("queue_appearance").get_to(queue_colors);
 	ytdlp_path = j["ytdlp_path"].get<std::string>();
 	if(!ytdlp_path.empty())
 		ytdlp_path = util::to_relative_path(ytdlp_path);

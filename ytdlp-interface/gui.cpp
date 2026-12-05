@@ -121,6 +121,7 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 					if(status != display) lbq.set_queue_cell(item, 3, display);
 				}
 		}
+		if(!thr_queue_remove.joinable()) lbq.refresh_queue_rows();
 		apply_removal_history();
 		if(queue_loaded && history_dirty) refresh_history_controls();
 		if(conf.cb_clear_done && !thr_queue_remove.joinable())

@@ -1,4 +1,6 @@
 #include "../gui.hpp"
+#include "../queue_status_cell.hpp"
+#include <commdlg.h>
 #include <regex>
 #include <nana/gui/filebox.hpp>
 #include <nana/system/platform.hpp>
@@ -507,7 +509,7 @@ void GUI::fm_settings()
 			<weight=20> <btn_edit_theme weight=155>
 		>
 		<weight=20> <sep3 weight=3> <weight=20>
-		<weight=25 <cbsnap> <>> <weight=20> <weight=25 <cbminw weight=75%> <>> <weight=20>
+		<weight=25 <cbsnap> <btn_queue_colors weight=155>> <weight=20> <weight=25 <cbminw weight=75%> <>> <weight=20>
 		<weight=25 <cb_formats_fsize_bytes>> <weight=20>
 		<weight=25 <l_opendlg_origin weight=345> <cb_origin_curdir>> <weight=10>
 		<weight=25 <opendlg_spacer weight=345> <cb_origin_progdir>> <weight=20>
@@ -518,6 +520,8 @@ void GUI::fm_settings()
 	widgets::cbox cb_custom_dark_theme {gui, "Use custom dark color theme"},
 		cb_custom_light_theme {gui, "Use custom light color theme"};
 	widgets::Button btn_edit_theme {gui, "Edit custom theme", true};
+	widgets::Button btn_queue_colors {gui, "Queue colors...", true};
+	btn_queue_colors.events().click([&] { fm_queue_colors(fm); });
 	btn_edit_theme.events().click([&] { fm_colors(fm); });
 	widgets::Separator gui_sep1 {gui, "GitHub access"};
 	widgets::Label l_token_info {gui, ""};
@@ -564,6 +568,7 @@ void GUI::fm_settings()
 
 	gui["cb_custom_dark_theme"] << cb_custom_dark_theme;
 	gui["cb_custom_light_theme"] << cb_custom_light_theme;
+	gui["btn_queue_colors"] << btn_queue_colors;
 	gui["btn_edit_theme"] << btn_edit_theme;
 	gui["l_theme"] << l_theme;
 	gui["cbtheme_dark"] << cbtheme_dark;
@@ -2624,4 +2629,80 @@ bool GUI::updater_check_paths(bool ffmpeg_only)
 		l_ytdlp_path.refresh_theme();
 	}
 	return true;
+}
+
+void GUI::fm_queue_colors(nana::window owner)
+{
+	using ::widgets::theme;
+	const bool dark = theme::is_dark();
+	auto draft = conf.queue_colors;
+	auto &palette = draft.colors(dark);
+	themed_form fm {nullptr, owner, {}, appear::decorate{}};
+	fm.caption(dark ? "Queue colors - dark theme" : "Queue colors - light theme");
+	fm.bgcolor(theme::fmbg);
+	fm.center(450, 205);
+	fm.div(R"(vert margin=14 <alternate weight=25> <weight=10>
+		<weight=30 <which> <weight=8> <choose weight=110>>
+		<weight=8> <preview weight=28> <> <weight=30 <reset weight=125> <> <cancel weight=75> <weight=8> <apply weight=75>>)");
+
+	widgets::cbox alternate {fm, "Alternate row colors"};
+	widgets::Combox which {fm};
+	widgets::Button choose {fm, "Choose color..."}, reset {fm, "Reset this color"},
+		cancel {fm, "Cancel"}, apply {fm, "Apply"};
+	nana::label preview {fm};
+	preview.text_align(nana::align::center, nana::align_v::center);
+	alternate.check(draft.alternate_rows);
+	for(auto name : {"Queued", "Active (getting data / downloading / processing)", "Done", "Error", "Stopped", "Alternate row"})
+		which.push_back(name);
+	which.option(0);
+	auto selected_color = [&] {
+		if(which.option() == queue_appearance::stripe)
+			return queue_columns::alternate_background(palette, theme::lbbg, theme::lbfg);
+		return nana::color{static_cast<nana::color_rgb>(palette.at(which.option()))};
+	};
+	auto update_preview = [&] {
+		auto color = selected_color();
+		preview.bgcolor(color);
+		preview.fgcolor(queue_columns::readable_text(color));
+		preview.caption(which.option() == queue_appearance::stripe &&
+			palette[queue_appearance::stripe] == queue_appearance::automatic ? "Automatic (theme color)" : which.text(which.option()));
+	};
+	which.events().selected(update_preview);
+	update_preview();
+	choose.events().click([&] {
+		static COLORREF custom[16] {};
+		auto color = selected_color();
+		CHOOSECOLORW cc {sizeof(CHOOSECOLORW)};
+		cc.hwndOwner = reinterpret_cast<HWND>(fm.native_handle());
+		cc.rgbResult = RGB(color.r(), color.g(), color.b());
+		cc.lpCustColors = custom;
+		cc.Flags = CC_FULLOPEN | CC_RGBINIT;
+		if(ChooseColorW(&cc))
+		{
+			palette[which.option()] = (GetRValue(cc.rgbResult) << 16) |
+				(GetGValue(cc.rgbResult) << 8) | GetBValue(cc.rgbResult);
+			update_preview();
+		}
+	});
+	reset.events().click([&] {
+		palette[which.option()] = (dark ? queue_appearance::dark_defaults : queue_appearance::light_defaults)[which.option()];
+		update_preview();
+	});
+	cancel.events().click([&] { fm.close(); });
+	apply.events().click([&] {
+		draft.alternate_rows = alternate.checked();
+		conf.queue_colors = draft;
+		lbq.refresh_theme();
+		if(fn_write_conf) fn_write_conf();
+		fm.close();
+	});
+	fm["alternate"] << alternate;
+	fm["which"] << which;
+	fm["choose"] << choose;
+	fm["preview"] << preview;
+	fm["reset"] << reset;
+	fm["cancel"] << cancel;
+	fm["apply"] << apply;
+	fm.collocate();
+	fm.modality();
 }

@@ -829,7 +829,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 	};
 
 	if(lbq.sort_col() != nana::npos)
-		m.append("Restore queue order", [this](menu::item_proxy) { lbq.sort_col(0, false); lbq.unsort(); lbq.refresh_window(); });
+		m.append("Restore queue order", [this](menu::item_proxy) { lbq.sort_col(0, false); lbq.unsort(); lbq.mark_rows_dirty(); lbq.refresh_window(); });
 	make_columns_menu(m.create_sub_menu(m.append("Extra columns").index()));
 	auto m2 {m.create_sub_menu(m.append("Website column").index())};
 
@@ -1633,6 +1633,7 @@ bool GUI::queue_save()
 		save_queue = true;
 		return true;
 	}
+	lbq.mark_rows_dirty();
 	if(!queue_loaded || !fn_write_conf)
 		return true;
 

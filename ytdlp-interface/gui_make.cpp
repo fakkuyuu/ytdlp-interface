@@ -1293,6 +1293,7 @@ void GUI::make_message_handlers()
 		lbq.at(cat).append({stridx, "...", "...", "", "...", "...", "...", "..."});
 		auto item = lbq.at(cat).back();
 		lbq.set_queue_cell(item, 3, "queued");
+		lbq.mark_rows_dirty();
 		item.value(lbqval_t {*reinterpret_cast<std::wstring*>(url), nullptr});
 		//adjust_lbq_headers();
 		return false;
@@ -1312,8 +1313,7 @@ void GUI::make_message_handlers()
 
 	msg.make_before(WM_LBQ_ITEMBG, [&](UINT, WPARAM url, LPARAM bg, LRESULT *)
 	{
-		auto item = lbq.item_from_value(*reinterpret_cast<std::wstring*>(url));
-		if(item != lbq.empty_item) item.bgcolor(*reinterpret_cast<nana::color*>(bg));
+		lbq.set_item_bg(*reinterpret_cast<std::wstring*>(url), *reinterpret_cast<nana::color*>(bg));
 		return false;
 	});
 

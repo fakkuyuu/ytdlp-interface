@@ -40,6 +40,7 @@ struct lbqval_t
 {
 	std::wstring url;
 	nana::paint::image *pimg {nullptr};
+	bool metadata_wait_highlight {false};
 	operator const nana::paint::image *() const { return pimg; }
 	operator const nana::paint::image *() { return pimg; }
 	operator const std::wstring &() const { return url; }
@@ -219,7 +220,8 @@ namespace widgets
 		HWND hwnd_parent {nullptr};
 		bool *no_thread_safe_ops {nullptr};
 		bool force_no_thread_safe_ops_ {false};
-		bool status_palette_dark {false};
+		queue_appearance::palette displayed_palette {};
+		bool rows_dirty {true};
 
 	public:
 
@@ -241,7 +243,9 @@ namespace widgets
 		void hilight_checked(bool enable) { hilite_checked = enable; refresh_theme(); }
 		void refresh_theme();
 		unsigned fit_column_content();
-		static void set_queue_cell(item_proxy item, size_t column, std::string value);
+		void mark_rows_dirty() { rows_dirty = true; }
+		void refresh_queue_rows();
+		void set_queue_cell(item_proxy item, size_t column, std::string value);
 		void set_line_text(std::wstring url, qline_t text, bool post = true);
 		void set_item_bg(std::wstring url, nana::color bg);
 		void auto_draw(bool enable) noexcept;

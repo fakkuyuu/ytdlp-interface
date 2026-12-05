@@ -7,6 +7,7 @@
 #include <thread>
 #include <mutex>
 #include "json.hpp"
+#include "queue_appearance.hpp"
 
 #define WM_SET_QLINE_TEXT (WM_APP + 0x0001)
 #define WM_LBQ_AUTODRAW (WM_APP + 0x0002)
@@ -134,6 +135,7 @@ struct settings_t
 	std::vector<int> sblock_mark, sblock_remove;
 	std::wstring url_passed_as_arg;
 	theme_t theme_dark {true}, theme_light;
+	queue_appearance::settings queue_colors;
 	void to_jpreset(nlohmann::json &j) const;
 	void from_jpreset(const nlohmann::json &j);
 	void from_preset(const settings_t &p);
