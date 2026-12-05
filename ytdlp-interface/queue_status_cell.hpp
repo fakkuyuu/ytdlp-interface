@@ -7,6 +7,19 @@
 
 namespace queue_columns
 {
+	// Nana repaints the entire list each time a cell is assigned.
+	template<class Line, class SetCell>
+	void apply_line(nana::listbox &list, bool drawing_enabled, Line &line, SetCell set_cell)
+	{
+		auto update = [&] {
+			for(size_t n = 0; n < line.size(); ++n)
+				if(!line[n].empty()) set_cell(n + 1, std::move(line[n]));
+		};
+		if(drawing_enabled && std::count_if(line.begin(), line.end(), [](const auto &s) { return !s.empty(); }) > 1)
+			list.avoid_drawing(update);
+		else update();
+	}
+
 	inline nana::color readable_text(nana::color bg)
 	{
 		auto linear = [](double channel) {

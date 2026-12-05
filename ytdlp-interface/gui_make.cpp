@@ -1243,15 +1243,6 @@ void GUI::make_message_handlers()
 						break;
 					}
 		}
-		if((*ptext)[2] == "skip")
-		{
-			auto item {lbq.item_from_value(*purl)};
-			if(item != lbq.empty_item)
-			{
-				item.check(true);
-				item.fgcolor(::widgets::theme::list_check_highlight_fg);
-			}
-		}
 		delete purl;
 		delete ptext;
 		return false;

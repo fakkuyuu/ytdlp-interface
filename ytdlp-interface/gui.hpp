@@ -60,7 +60,7 @@ private:
 		thr_queue_remove, thr_ver_deno, thr_releases_deno, thr_updater_deno;
 	CComPtr<ITaskbarList3> i_taskbar;
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
-	const std::string ver_tag {"v2.20.0"}, title {"ytdlp-interface " + ver_tag + " (fakkuyuu fork r7)"};
+	const std::string ver_tag {"v2.20.0"}, title {"ytdlp-interface " + ver_tag + " (fakkuyuu fork r8)"};
 	const unsigned MINW {900}, MINH {700}; // min client area size
 	std::wstring last_selected;
 	std::unordered_set<std::wstring> completed_to_clear;
@@ -118,7 +118,7 @@ private:
 		bool vidinfo_contains(std::string key);
 		void apply_playsel_string();
 		bool browse_for_filename();
-		void from_json(const nlohmann::json &j);
+		void from_json(nlohmann::json j);
 		void to_json(nlohmann::json &j, bool include_output = true);
 		bool is_playlist() const noexcept { return is_gen_playlist || is_ytplaylist || is_bcplaylist || is_scplaylist; }
 		bool is_unknown() const noexcept { return !is_playlist() && !is_ytlink && !is_ytchan && !is_bclink && !is_yttab; }
@@ -337,7 +337,7 @@ private:
 	bool is_tag_a_new_version(std::string tag_name) { return semver_t {tag_name} > semver_t {ver_tag}; }
 	void show_queue(bool freeze_redraw = true);
 	void show_output();
-	void add_url(std::wstring url, bool refresh = false, bool saveq = true, const size_t cat = 0, bool restoring = false, nlohmann::json *batch = nullptr);
+	void add_url(std::wstring url, bool refresh = false, bool saveq = true, const size_t cat = 0, bool restoring = false, nlohmann::json *batch = nullptr, std::optional<bool> cached = {});
 	void taskbar_overall_progress();
 	void on_btn_dl(std::wstring url);
 	void queue_remove_item(std::wstring url, bool save = true);

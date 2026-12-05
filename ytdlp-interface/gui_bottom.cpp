@@ -292,18 +292,18 @@ bool GUI::gui_bottom::vidinfo_contains(std::string key)
 }
 
 
-void GUI::gui_bottom::from_json(const nlohmann::json &j)
+void GUI::gui_bottom::from_json(nlohmann::json j)
 {
 	using nana::to_wstring;
 
 	if(j.contains("vidinfo"))
 	{
-		vidinfo = j.at("vidinfo");
+		vidinfo = std::move(j.at("vidinfo"));
 	}
 
 	if(j.contains("playlist_info"))
 	{
-		playlist_info = j.at("playlist_info");
+		playlist_info = std::move(j.at("playlist_info"));
 		if(j.contains("playsel_string"))
 		{
 			playsel_string = to_wstring(j.at("playsel_string").get<std::string>());

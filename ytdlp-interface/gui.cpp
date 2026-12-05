@@ -1099,7 +1099,7 @@ bool GUI::process_queue_item(std::wstring url)
 }
 
 
-void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, bool restoring, nlohmann::json *batch)
+void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, bool restoring, nlohmann::json *batch, std::optional<bool> cached)
 {
 	using namespace nana;
 
@@ -1146,7 +1146,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 		}
 
 		bottom.working_info = true;
-		const bool has_data {restoring && queue_store().has_data(to_utf8(url))};
+		const bool has_data {restoring && (cached ? *cached : queue_store().has_data(to_utf8(url)))};
 		if(has_data)
 			++loading_cached_items;
 
@@ -1187,18 +1187,19 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 			bool restored {false};
 			if(has_data)
 			{
-				const auto j = queue_store().read_data(to_utf8(url));
+				auto j = queue_store().read_data(to_utf8(url));
 				try
 				{
 					if(!j.contains("vidinfo") && !j.contains("playlist_info"))
 						throw std::invalid_argument {"Missing cached media information"};
-					bottom.from_json(j);
+					auto cached_columns = j.contains("columns") ? std::move(j.at("columns")) : nlohmann::json{};
+					bottom.from_json(std::move(j));
 					auto item {lbq.item_from_value(url)};
 					if(item != lbq.empty_item && item.selected())
 						bottoms.show(url);
-					if(j.contains("columns"))
+					if(!cached_columns.is_null())
 					{
-						const auto &columns {j.at("columns")};
+						const auto &columns = cached_columns;
 						auto website {columns.value("website", std::string {"---"})};
 						auto media_title {bottom.media_title};
 						if(conf.cb_display_custom_filenames && !bottom.outfile.empty())

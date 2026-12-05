@@ -460,9 +460,16 @@ void widgets::Listbox::set_line_text(std::wstring url, qline_t text, bool post)
 		auto item {item_from_value(url)};
 		if(item != empty_item)
 		{
-			for(size_t n = 0; n < text.size(); ++n)
-				if(!text[n].empty())
-					set_queue_cell(item, n + 1, std::move(text[n]));
+			queue_columns::apply_line(*this, drawing_enabled, text, [&](size_t col, std::string value)
+			{
+				if(col == 3 && value == "skip")
+				{
+					if(!item.checked()) item.check(true);
+					if(item.fgcolor() != theme::list_check_highlight_fg)
+						item.fgcolor(theme::list_check_highlight_fg);
+				}
+				set_queue_cell(item, col, std::move(value));
+			});
 		}
 	}
 	else if(!force_no_thread_safe_ops_ && no_thread_safe_ops && !*no_thread_safe_ops)
@@ -517,7 +524,10 @@ void widgets::Listbox::set_item_bg(std::wstring url, nana::color bg)
 void widgets::Listbox::auto_draw(bool enable) noexcept
 {
 	if(std::this_thread::get_id() == main_thread_id)
-		return listbox::auto_draw(enable);
+	{
+		drawing_enabled = enable;
+		listbox::auto_draw(enable);
+	}
 	else if(!force_no_thread_safe_ops_ && no_thread_safe_ops && !*no_thread_safe_ops)
 		SendMessage(hwnd_parent, WM_LBQ_AUTODRAW, enable, 0);
 }

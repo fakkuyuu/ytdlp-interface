@@ -221,7 +221,7 @@ namespace widgets
 		bool *no_thread_safe_ops {nullptr};
 		bool force_no_thread_safe_ops_ {false};
 		queue_appearance::palette displayed_palette {};
-		bool rows_dirty {true};
+		bool rows_dirty {true}, drawing_enabled {true};
 
 	public:
 

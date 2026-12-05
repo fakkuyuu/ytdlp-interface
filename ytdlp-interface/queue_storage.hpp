@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iomanip>
 #include <mutex>
+#include <optional>
 #include <cerrno>
 #include <sstream>
 #include <string>
@@ -166,6 +167,24 @@ namespace queue_storage
 	public:
 		explicit store(fs::path directory) : directory {std::move(directory)} {}
 
+		// nullopt means enumeration failed. Callers then probe each original path.
+		std::optional<std::unordered_set<fs::path>> startup_files() const
+		{
+			std::unordered_set<fs::path> files;
+			std::error_code ec;
+			for(fs::directory_iterator it{directory, ec}, end; !ec && it != end; it.increment(ec))
+			{
+				auto name = it->path().filename().native();
+#ifdef _WIN32
+				for(auto &ch : name)
+					if(ch >= L'A' && ch <= L'Z') ch += L'a' - L'A';
+#endif
+				files.emplace(std::move(name));
+			}
+			if(ec) return std::nullopt;
+			return files;
+		}
+
 		bool has_data(const std::string &url) const
 		{
 			std::error_code ec;
@@ -238,8 +257,9 @@ namespace queue_storage
 			return clear_done(url);
 		}
 
-		void prune(const std::unordered_set<std::string> &keep) const
+		void prune(const std::unordered_set<std::string> &keep, bool protect_removed = false) const
 		{
+			std::unordered_set<std::string> removed_keys;
 			std::error_code ec;
 			for(fs::directory_iterator it {directory, ec}, end; !ec && it != end; it.increment(ec))
 			{
@@ -249,6 +269,16 @@ namespace queue_storage
 				if((record.extension() == ".json" || record.extension() == ".done") &&
 					!keep.contains(record.stem().string()))
 				{
+					if(protect_removed)
+					{
+						const auto removed = removed_items();
+						if(removed.is_object())
+							for(const auto &entry : removed.at("entries"))
+								removed_keys.insert(key(entry.at("url").get_ref<const std::string &>()));
+						else if(fs::exists(removed_path(), ec) || ec) return;
+						protect_removed = false;
+					}
+					if(removed_keys.contains(record.stem().string())) continue;
 					std::error_code remove_error;
 					fs::remove(path, remove_error);
 				}

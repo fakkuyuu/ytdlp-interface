@@ -1570,6 +1570,7 @@ void GUI::init_qitems()
 	const auto saved_queue {conf.unfinished_queue_items};
 	const auto store {queue_store()};
 	auto legacy = queue_storage::read_json(infopath);
+	const auto files = store.startup_files();
 	bool migrated {legacy.is_object()}, found_completed {false};
 	std::unordered_set<std::string> keep;
 
@@ -1579,16 +1580,22 @@ void GUI::init_qitems()
 		size_t cat {0};
 		for(const auto &url : urls)
 		{
-			if(store.is_done(url))
+			const auto key = queue_storage::key(url);
+			if((!files || files->contains(key + ".done")) && store.is_done(url))
 			{
 				found_completed = true;
 				continue;
 			}
-			keep.insert(queue_storage::key(url));
-			if(legacy.contains(url) && !store.has_data(url) && !store.save_data(url, std::move(legacy[url])))
+			keep.insert(key);
+			bool cached = files ? files->contains(key + ".json") : store.has_data(url);
+			if(legacy.contains(url) && !cached)
 			{
-				migrated = false;
-				queue_write_failed = true;
+				cached = store.save_data(url, std::move(legacy[url]));
+				if(!cached)
+				{
+					migrated = false;
+					queue_write_failed = true;
+				}
 			}
 			if(!name.empty() && !cat)
 			{
@@ -1596,7 +1603,7 @@ void GUI::init_qitems()
 				category.inline_factory(1, nana::pat::make_factory<inline_widget>());
 				cat = category.position();
 			}
-			add_url(nana::to_wstring(url), false, false, cat, true);
+			add_url(nana::to_wstring(url), false, false, cat, true, nullptr, cached);
 		}
 	}
 	if(migrated)
@@ -1611,11 +1618,7 @@ void GUI::init_qitems()
 			for(const auto &url : urls)
 				keep.insert(queue_storage::key(url));
 	// Active information workers may already be writing temporary files.
-	const auto removed = store.removed_items();
-	if(removed.is_object())
-		for(const auto &entry : removed.at("entries"))
-			keep.insert(queue_storage::key(entry.at("url").get<std::string>()));
-	store.prune(keep);
+	store.prune(keep, true);
 
 	if(!lbq.item_count())
 		items_initialized = true;
