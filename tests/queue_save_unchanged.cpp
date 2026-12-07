@@ -1,4 +1,4 @@
-#include "../ytdlp-interface/queue_storage.hpp"
+#include "../ytdlp-interface/queue_history.hpp"
 #include <cassert>
 #include <chrono>
 
@@ -55,4 +55,36 @@ int main(int argc, char **argv)
 	cache.prune({key(url)}, true);
 	assert(cache.read_data(removed_url) == metadata && cache.read_data(url) == metadata && cache.is_done(url));
 	assert(!cache.has_data("orphan"));
+
+#ifdef _WIN32
+	// Exercise the actual add-history transaction while Windows denies replacement.
+	const auto history_dir = root / "queue_history";
+	const history undo{history_dir};
+	const json entries = json::array({{{"url", "https://example.invalid/live"}}});
+	assert(undo.record("First", entries, true));
+	const auto index = history_dir / "index.json";
+	HANDLE reader = CreateFileW(index.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+		nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	assert(reader != INVALID_HANDLE_VALUE);
+	auto tmp = index;
+	tmp += ".tmp";
+	std::thread release([&] {
+		const auto timeout = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while(!fs::exists(tmp) && std::chrono::steady_clock::now() < timeout)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		std::this_thread::sleep_for(std::chrono::milliseconds(60));
+		CloseHandle(reader);
+	});
+	bool saved = undo.record("Add URL", entries, true);
+	release.join();
+	assert(saved && undo.index().at("undo").size() == 2);
+
+	const auto previous = undo.index();
+	assert(SetFileAttributesW(index.c_str(), FILE_ATTRIBUTE_READONLY));
+	assert(!undo.record("Denied", entries, true));
+	assert(undo.index() == previous && !fs::exists(tmp));
+	assert(SetFileAttributesW(index.c_str(), FILE_ATTRIBUTE_NORMAL));
+	assert(undo.record("Retry", entries, true));
+	assert(undo.index().at("undo").size() == 3);
+#endif
 }

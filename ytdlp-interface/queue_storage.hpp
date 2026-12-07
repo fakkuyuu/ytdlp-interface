@@ -17,6 +17,12 @@
 
 #include "json.hpp"
 
+#ifdef _WIN32
+#include <windows.h>
+#include <chrono>
+#include <thread>
+#endif
+
 namespace queue_storage
 {
 	namespace fs = std::filesystem;
@@ -120,8 +126,21 @@ namespace queue_storage
 		else
 		{
 			fs::rename(temporary, path, ec);
+#ifdef _WIN32
+			// A reader or sync client can temporarily deny delete sharing.
+			for(int delay_ms : {20, 40, 80, 160, 320})
+			{
+				if(ec.category() != std::system_category() ||
+					(ec.value() != ERROR_ACCESS_DENIED && ec.value() != ERROR_SHARING_VIOLATION &&
+					 ec.value() != ERROR_LOCK_VIOLATION)) break;
+				std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+				fs::rename(temporary, path, ec);
+			}
+#endif
 			if(!ec) return true;
 			failure = "Replacing file, system error " + std::to_string(ec.value());
+			if(path.parent_path().filename() == "queue_history")
+				failure += "\nCould not update the Undo/Redo history.";
 		}
 		fs::remove(temporary, ec);
 		return report(path, failure);
