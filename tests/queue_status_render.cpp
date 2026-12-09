@@ -1,4 +1,5 @@
 #include "../ytdlp-interface/queue_status_cell.hpp"
+#include "../ytdlp-interface/queue_drag.hpp"
 #include <nana/gui/widgets/form.hpp>
 #include <nana/paint/pixel_buffer.hpp>
 #include <cassert>
@@ -113,4 +114,49 @@ int main()
 	});
 	assert(paints == 0);
 	list.auto_draw(true);
+
+	// Exercise row hit-testing and reordering on the same Nana list used by the GUI.
+	list.clear();
+	auto cat = list.at(0);
+	for(auto title : {"Zulu", "Alpha", "Mike"})
+	{
+		cat.append({std::to_string(cat.size() + 1), title});
+		auto item = cat.back();
+		item.value(std::string(title));
+		item.text(11, std::string("date-") + title);
+	}
+	auto other = list.append("Playlist");
+	other.append({"1", "Untouched"});
+	other.back().value(std::string("other"));
+	auto at_title = [&](size_t display_row) {
+		for(int y = 0; y < int(list.size().height); ++y)
+		{
+			auto hit = list.cast({160, y});
+			if(hit.cat == 0 && hit.item == display_row) return hit;
+		}
+		std::abort();
+	};
+	auto set_cell = [](auto item, size_t col, std::string s) { item.text(col, std::move(s)); };
+	auto drag = [&](size_t from, size_t to) {
+		auto source = list.index_cast(at_title(from), true);
+		cat.at(source.item).select(true);
+		return queue_drag::move<std::string>(list, source, at_title(to), set_cell);
+	};
+	cat.at(0).check(true);
+	assert(drag(0, 2));
+	assert(cat.at(2).value<std::string>() == "Zulu" && cat.at(2).checked() && cat.at(2).selected());
+	assert(drag(2, 0));
+	list.sort_col(1, true); // Zulu, Mike, Alpha
+	assert(!drag(0, 0) && list.sort_col() == 1);
+	assert(drag(0, 2) && list.sort_col() == nana::npos);
+	std::array<std::string, 3> expected {"Mike", "Alpha", "Zulu"};
+	for(size_t i = 0; i < expected.size(); ++i)
+	{
+		auto item = cat.at(i);
+		assert(cat.index_cast(i, true) == i && item.value<std::string>() == expected[i]);
+		assert(item.text(0) == std::to_string(i+1) && item.text(1) == expected[i]);
+		assert(item.text(11) == "date-" + expected[i] && item.checked() == (i == 2));
+	}
+	assert(other.back().value<std::string>() == "other");
+	assert(!queue_drag::move<std::string>(list, cat.back().pos(), other.back().pos(), set_cell));
 }

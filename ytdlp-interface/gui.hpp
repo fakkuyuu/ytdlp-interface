@@ -53,20 +53,20 @@ private:
 	long minw {0}, minh {0}; // min frame size
 	unsigned size_latest_ffmpeg {0}, size_latest_ytdlp {0}, size_latest_deno {0}, number_of_processors {4};
 	bool menu_working {false}, thumbthr_working {false}, use_ffmpeg_location {false},
-		autostart_next_item {true}, lbq_can_drag {false}, no_draw_freeze {true},
+		autostart_next_item {true}, no_draw_freeze {true},
 		pwr_can_shutdown {false}, pwr_shutdown {false}, pwr_hibernate {false}, pwr_sleep {false}, start_suspend_fm {false}, 
 		close_when_finished {false}, bot_showing {false};
 	std::thread thr_updater, thr_releases, thr_versions, thr_ver_ffmpeg, thr_thumb, thr_menu_start_stop, thr_releases_ffmpeg, thr_releases_ytdlp,
 		thr_queue_remove, thr_ver_deno, thr_releases_deno, thr_updater_deno;
 	CComPtr<ITaskbarList3> i_taskbar;
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
-	const std::string ver_tag {"v2.20.0"}, title {"ytdlp-interface " + ver_tag + " (fakkuyuu fork r9)"};
+	const std::string ver_tag {"v2.20.0"}, title {"ytdlp-interface " + ver_tag + " (fakkuyuu fork r10)"};
 	const unsigned MINW {900}, MINH {700}; // min client area size
-	std::wstring last_selected;
+	std::wstring last_selected, drag_url;
 	std::unordered_set<std::wstring> completed_to_clear;
 	bool clearing_completed {false}, queue_menu_open {false};
 	void clear_completed_items();
-	nana::timer tmsg, tqueue, t_load_qitem_data, t_url_flash;
+	nana::timer tmsg, tqueue, t_load_qitem_data, t_url_flash, drag_scroll;
 	std::string tmsg_title, tmsg_text;
 	nana::window tmsg_parent;
 

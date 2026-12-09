@@ -1,6 +1,7 @@
 ﻿#include "gui.hpp"
 #include "queue_access.hpp"
 #include "queue_columns.hpp"
+#include "queue_drag.hpp"
 #include <codecvt>
 #include <nana/gui/filebox.hpp>
 
@@ -64,20 +65,21 @@ void GUI::queue_make_listbox()
 			if(!hovered.empty() && !hovered.is_category())
 			{
 				show_output();
-				lbq_can_drag = false;
+				drag_url.clear();
 			}
 		}
 	});
 
 	lbq.events().mouse_down([this](const arg_mouse &arg)
 	{
+		drag_url.clear();
+		drag_scroll.stop();
 		const auto hovered {lbq.cast(point(arg.pos.x, arg.pos.y))};
 
 		if(!hovered.is_category())
 		{
 			if(hovered.empty())
 			{
-				lbq_can_drag = false;
 				if(arg.is_left_button() && !last_selected.empty())
 				{
 					if(arg.pos.y > dpi_scale(21)) // if below header
@@ -96,16 +98,8 @@ void GUI::queue_make_listbox()
 					l_url.update_caption();
 				}
 
-				if(lbq.selected().size() == 1)
-				{
-					lbq_can_drag = true;
-					if(last_selected == url)
-					{
-						if(!hovitem.selected())
-							hovitem.select(true);
-					}
-				}
-				else lbq_can_drag = false;
+				if(arg.is_left_button() && !arg.ctrl && !arg.shift && queue_loaded)
+					drag_url = url;
 			}
 		}
 	});
@@ -135,154 +129,60 @@ void GUI::queue_make_listbox()
 
 	lbq.set_deselect([&](mouse btn) { return btn == mouse::left_button; });
 
-	static color dragging_color {colors::green};
-	static timer scroll_down_timer, scroll_up_timer;
-	static bool dragging {false};
-
-	lbq.events().mouse_move([this](const arg_mouse &arg)
+	auto move_dragged = [this](nana::point pos)
 	{
-		const auto hovered {lbq.cast({arg.pos.x, arg.pos.y})};
-		if(lbq.sort_col() != nana::npos || !arg.is_left_button() || !lbq_can_drag || last_selected.empty()) return;
-		auto anchor = lbq.item_from_value(last_selected);
-		if(anchor == lbq.empty_item || hovered.cat != anchor.pos().cat) return;
-		dragging = true;
-
-		const auto lines {3};
-		bool autoscroll {true};
-		const auto delay {std::chrono::milliseconds{25}};
-
-		dragging_color = ::widgets::theme::is_dark() ? ::widgets::theme::path_link_fg : colors::green;
-		lbq.auto_draw(false);
-		auto lb {hovered.item != npos ? lbq.at(hovered.cat) : lbq.at(0)};
-		auto selection {lbq.selected()};
-		if(selection.empty())
-		{
-			if(hovered.item != npos)
-			{
-				lbq.at(hovered).select(true);
-				selection = lbq.selected();
-			}
-		}
-		if(selection.size() == 1)
-		{
-			const auto selected {selection[0]};
-			if(hovered.item != npos && hovered.item != selected.item)
-			{
-				qline_t saved;
-				for(size_t i = 0; i < saved.size(); ++i) saved[i] = lb.at(selected.item).text(i+1);
-
-				lbqval_t selval {lb.at(selected.item).value<lbqval_t>()};
-				std::string sel_favicon_url {lbq.favicon_url_from_value(selval)};
-				bool selcheck {lb.at(selected.item).checked()};
-
-				auto hovitem {lb.at(hovered.item)};
-
-				// moving item upward, pushing list downward below insertion point
-				if(hovered.item < selected.item)
-				{
-					for(auto n {selected.item}; n > hovered.item; n--)
-					{
-						auto item {lb.at(n)}, prev_item {lb.at(n - 1)};
-						const auto &val {prev_item.value<lbqval_t>()};
-						item.value(val);
-						for(size_t i = 1; i < lbq.column_size(); ++i) lbq.set_queue_cell(item, i, prev_item.text(i));
-						item.check(prev_item.checked());
-						if(!conf.common_dl_options)
-							gpopt.caption("Download options for queue item #" + item.text(0));
-						item.fgcolor(item.checked() ? theme::list_check_highlight_fg : lbq.fgcolor());
-						item.select(false);
-					}
-					if(autoscroll)
-					{
-						if(arg.pos.y / util::scale(27) <= 2)
-						{
-							if(!scroll_up_timer.started())
-							{
-								scroll_up_timer.elapse([&arg] {mouse_event(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_WHEEL, arg.pos.x, arg.pos.y, WHEEL_DELTA, 0); });
-								scroll_up_timer.interval(delay);
-								if(scroll_down_timer.started()) scroll_down_timer.stop();
-								lbq.scheme().mouse_wheel.lines = lines;
-								scroll_up_timer.start();
-							}
-						}
-						else
-						{
-							if(scroll_up_timer.started()) scroll_up_timer.stop();
-							if(scroll_down_timer.started()) scroll_down_timer.stop();
-							lbq.scheme().mouse_wheel.lines = lines;
-						}
-					}
-				}
-
-				// moving item downward, pushing list upward above insertion point
-				else
-				{
-					for(auto n(selected.item); n < hovered.item; n++)
-					{
-						auto item {lb.at(n)}, next_item {lb.at(n + 1)};
-						const auto &val {next_item.value<lbqval_t>()};
-						item.value(val);
-						for(size_t i = 1; i < lbq.column_size(); ++i) lbq.set_queue_cell(item, i, next_item.text(i));
-						item.check(next_item.checked());
-						if(!conf.common_dl_options)
-							gpopt.caption("Download options for queue item #" + item.text(0));
-						item.fgcolor(item.checked() ? theme::list_check_highlight_fg : lbq.fgcolor());
-						item.select(false);
-					}
-					if(autoscroll)
-					{
-						if(arg.pos.y > lbq.size().height - 2 * util::scale(27))
-						{
-							if(!scroll_down_timer.started())
-							{
-								scroll_down_timer.elapse([&arg]
-								{
-									mouse_event(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_WHEEL, arg.pos.x, arg.pos.y, -WHEEL_DELTA, 0);
-								});
-								scroll_down_timer.interval(delay);
-								if(scroll_up_timer.started()) scroll_up_timer.stop();
-								lbq.scheme().mouse_wheel.lines = lines;
-								scroll_down_timer.start();
-							}
-						}
-						else
-						{
-							if(scroll_up_timer.started()) scroll_up_timer.stop();
-							if(scroll_down_timer.started()) scroll_down_timer.stop();
-							lbq.scheme().mouse_wheel.lines = lines;
-						}
-					}
-				}
-				hovitem.value(selval);
-				hovitem.check(selcheck);
-				for(size_t i = 0; i < saved.size(); ++i) lbq.set_queue_cell(hovitem, i+1, saved[i]);
-				hovitem.select(true);
-				hovitem.fgcolor(dragging_color);
-				if(!conf.common_dl_options)
-					gpopt.caption("Download options for queue item #" + lb.at(lbq.selected().front().item).text(0));
-				lbq.auto_draw(true);
-			}
-		}
-	});
-
-	static auto dragstop_fn = [this]
-	{
-		dragging = lbq_can_drag = false;
-		auto sel {lbq.selected()};
-		if(sel.empty()) return;
-		auto selitem {lbq.at(sel[0])};
-		selitem.fgcolor(selitem.checked() ? theme::list_check_highlight_fg : lbq.fgcolor());
-		lbq.auto_draw(true);
-		if(scroll_up_timer.started()) scroll_up_timer.stop();
-		if(scroll_down_timer.started()) scroll_down_timer.stop();
-		lbq.scheme().mouse_wheel.lines = 3;
+		if(drag_url.empty() || thr_queue_remove.joinable() || clearing_completed) return false;
+		auto anchor = lbq.item_from_value(drag_url);
+		if(anchor == lbq.empty_item || !anchor.selected() || lbq.selected().size() != 1) return false;
+		if(!queue_drag::move<lbqval_t>(lbq, anchor.pos(), lbq.cast(pos),
+			[this](auto item, size_t col, std::string value) { lbq.set_queue_cell(item, col, std::move(value)); }))
+			return false;
+		lbq.mark_rows_dirty();
+		lbq.refresh_queue_rows();
+		save_queue = true;
+		return true;
 	};
 
-	lbq.events().mouse_up([this](const arg_mouse &arg)
+	drag_scroll.interval(std::chrono::milliseconds{100});
+	drag_scroll.elapse([this, move_dragged]
+	{
+		if(drag_url.empty() || !(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000))
+		{
+			drag_url.clear();
+			drag_scroll.stop();
+			return;
+		}
+		auto pos = api::cursor_position();
+		api::calc_window_point(lbq, pos);
+		auto hit = lbq.cast(pos);
+		if(hit.empty() || hit.is_category()) return;
+		auto cat = lbq.at(hit.cat);
+		auto visible = lbq.visibles();
+		if(visible.empty()) return;
+		bool down = pos.y >= static_cast<int>(lbq.size().height) - scale(24);
+		if(!down && pos.y > scale(48)) return;
+		auto edge = down ? visible.back() : visible.front();
+		if(edge.cat != hit.cat || edge.is_category() ||
+			(down ? edge.item + 1 >= cat.size() : edge.item == 0)) return;
+		if(down) ++edge.item; else --edge.item;
+		lbq.scroll(down, lbq.index_cast(edge, true));
+		move_dragged(pos);
+	});
+	lbq.events().mouse_move([this, move_dragged](const arg_mouse &arg)
+	{
+		if(!arg.is_left_button() || drag_url.empty()) return;
+		if(move_dragged(arg.pos) && !drag_scroll.started()) drag_scroll.start();
+	});
+
+	lbq.events().mouse_up([this, move_dragged](const arg_mouse &arg)
 	{
 		if(arg.is_left_button() && arg.pos.y <= util::scale(30)) save_queue = true;
-		if(arg.is_left_button() && dragging)
-			dragstop_fn();
+		if(arg.is_left_button())
+		{
+			move_dragged(arg.pos);
+			drag_url.clear();
+			drag_scroll.stop();
+		}
 		else if(arg.button == mouse::right_button)
 		{
 			auto url {queue_pop_menu(arg.pos.x, arg.pos.y)};
@@ -295,12 +195,7 @@ void GUI::queue_make_listbox()
 		}
 	});
 
-	lbq.events().mouse_leave([this]
-	{
-		if(queue_panel.visible())
-			if(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0xff00)
-				dragstop_fn();
-	});
+	lbq.events().mouse_leave([this] { drag_scroll.stop(); });
 }
 
 
@@ -1357,7 +1252,7 @@ void GUI::erase_history_rows(const std::unordered_set<std::wstring> &requests)
 	bottoms.show(survivor);
 	outbox.current(survivor);
 	last_selected.clear();
-	lbq_can_drag = false;
+	drag_url.clear();
 	for(const auto &url : requests)
 	{
 		auto item = lbq.item_from_value(url);
