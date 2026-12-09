@@ -30,8 +30,31 @@ void GUI::make_form()
 
 	plc_queue.div(R"(
 		vert <lbq> <weight=20> 
-		<weight=25 <btn_settings weight=106> <weight=15> <l_url> <weight=15> <btn_qact weight=126>>
+		<weight=25 <btn_settings weight=106> <weight=15> <l_url> <weight=10> <start_on_add weight=170> <weight=10> <btn_qact weight=126>>
+		<weight=5><weight=26 <undo_button weight=86><weight=6><undo_preview><weight=10><redo_button weight=86><weight=6><redo_preview>>
 	)");
+	plc_queue["start_on_add"] << start_on_add;
+	start_on_add.check(conf.start_downloads_on_add);
+	start_on_add.events().checked([this]
+	{
+		conf.start_downloads_on_add = start_on_add.checked();
+		if(!conf.start_downloads_on_add) pending_added_urls.clear();
+		queue_save();
+	});
+	plc_queue["undo_button"] << undo_button;
+	plc_queue["redo_button"] << redo_button;
+	plc_queue["undo_preview"] << undo_preview;
+	plc_queue["redo_preview"] << redo_preview;
+	undo_button.caption("Undo");
+	redo_button.caption("Redo");
+	undo_preview.text_align(align::left, align_v::center);
+	redo_preview.text_align(align::left, align_v::center);
+	undo_preview.events().resized([this] { show_history_preview(0); });
+	redo_preview.events().resized([this] { show_history_preview(1); });
+	undo_button.enabled(false);
+	redo_button.enabled(false);
+	undo_button.events().click([this] { if(!history_dirty) history_request = -1; });
+	redo_button.events().click([this] { if(!history_dirty) history_request = 1; });
 	plc_queue["lbq"] << lbq;
 	plc_queue["l_url"] << l_url;
 	plc_queue["btn_qact"] << btn_qact;
@@ -115,6 +138,7 @@ void GUI::make_form()
 		auto text {util::get_clipboard_text()};
 		if(text.find('\n') != -1)
 		{
+			auto batch = nlohmann::json::array();
 			std::wstring line;
 			std::wstringstream ss;
 			ss.str(text);
@@ -127,8 +151,10 @@ void GUI::make_form()
 				const auto pos2 {line.find_first_not_of(url_chars, 0)};
 				if(pos2 != -1)
 					line = line.erase(pos2, -1);
-				if(!line.empty()) add_url(line);
+				if(!line.empty()) add_url(line, false, false, 0, false, &batch);
 			}
+			record_additions(batch);
+			queue_save();
 			if(items_initialized)
 				lbq.auto_draw(true);
 		}
@@ -210,8 +236,7 @@ void GUI::make_form()
 
 		conf.argset = bottoms.current().argset;
 
-		queue_save_data();
-		if(!fn_write_conf() && errno)
+		if(!queue_save_data() && errno)
 		{
 			std::string error {std::strerror(errno)};
 			::widgets::msgbox mbox {*this, "ytdlp-interface - error writing settings file"};
@@ -858,9 +883,9 @@ void GUI::make_message_handlers()
 			{
 			case YTDLP_POSTPROCESS:
 				if(bottoms.at(url).started)
-					item.text(3, "processing");
+					lbq.set_queue_cell(item, 3, "processing");
 				else return true;
-				if(conf.cb_lengthyproc && bottoms.contains(url) && !bottoms.at(url).is_playlist())
+				if(conf.cb_lengthyproc && !bottoms.at(url).started_on_add && !bottoms.at(url).is_playlist())
 				{
 					auto &bottom {bottoms.at(url)};
 					if(!bottom.received_procmsg)
@@ -882,7 +907,7 @@ void GUI::make_message_handlers()
 				break;
 
 			case YTDLP_DOWNLOAD:
-				item.text(3, "downloading");
+				lbq.set_queue_cell(item, 3, "downloading");
 				break;
 			}
 		}
@@ -932,15 +957,7 @@ void GUI::make_message_handlers()
 				if(queue_panel.visible() && api::focus_window() != com_args && api::focus_window() != tbrate && !qurl.empty())
 				{
 					l_url.update_caption();
-					std::wstring text;
-					const auto sel {lbq.selected()};
-					for(const auto &ipair : sel)
-					{
-						if(!text.empty())
-							text += L'\n';
-						text += lbq.at(ipair).value<lbqval_t>().url;
-					}
-					util::set_clipboard_text(hwnd, text);
+					copy_queue_urls(selected_queue_urls());
 					if(!t_url_flash.started())
 						t_url_flash.start();
 				}
@@ -954,6 +971,9 @@ void GUI::make_message_handlers()
 				center(1000, 703 - expcol.collapsed() * 240);
 			}
 		}
+		else if((wparam == 'Z' || wparam == 'Y') && (GetAsyncKeyState(VK_CONTROL) & 0x8000) &&
+			queue_panel.visible() && api::focus_window() == lbq)
+			history_request = wparam == 'Y' ? 1 : -1;
 		else if(wparam == VK_DELETE)
 		{
 			if(queue_panel.visible())
@@ -967,13 +987,13 @@ void GUI::make_message_handlers()
 						auto &bottom {bottoms.current()};
 						if(fwnd != com_args && fwnd != tbrate)
 						{
-							outbox.clear(bottom.url);
 							queue_remove_item(bottom.url);
 						}
 					}
 					else
 					{
-						if(sel.size() == lbq.at(sel.front().cat).size())
+						if(sel.size() == lbq.at(sel.front().cat).size() &&
+							std::all_of(sel.begin(), sel.end(), [&](const auto &p) { return p.cat == sel.front().cat; }))
 							queue_remove_all(sel.front().cat);
 						else queue_remove_items(sel);
 					}
@@ -1180,7 +1200,7 @@ void GUI::make_message_handlers()
 
 	msg.make_before(WM_SETFOCUS, [&](UINT, WPARAM, LPARAM lparam, LRESULT *)
 	{
-		if(conf.cb_add_on_focus)
+		if(queue_loaded && conf.cb_add_on_focus)
 		{
 			auto text {util::get_clipboard_text()};
 			if((text.starts_with(L"http://") || text.starts_with(L"https://")) && text.find('\n') == -1)
@@ -1219,6 +1239,18 @@ void GUI::make_message_handlers()
 		auto purl {reinterpret_cast<std::wstring*>(url)};
 		auto ptext {reinterpret_cast<qline_t*>(text)};
 		lbq.set_line_text(*purl, *ptext);
+		if(!(*ptext)[1].empty() && (*ptext)[1] != "...")
+		{
+			const auto url = nana::to_utf8(*purl);
+			for(size_t side = 0; side < history_titles.size(); ++side)
+				for(auto &[key, title] : history_titles[side])
+					if(key == url && title != (*ptext)[1])
+					{
+						title = (*ptext)[1];
+						show_history_preview(side);
+						break;
+					}
+		}
 		delete purl;
 		delete ptext;
 		return false;
@@ -1257,16 +1289,30 @@ void GUI::make_message_handlers()
 	msg.make_before(WM_LBQ_NEWITEM, [&](UINT, WPARAM cat, LPARAM url, LRESULT *)
 	{
 		auto stridx {std::to_string(lbq.at(cat).size() + 1)};
-		lbq.at(cat).append({stridx, "...", "...", "queued", "...", "...", "...", "..."});
-		lbq.at(cat).back().value(lbqval_t {*reinterpret_cast<std::wstring*>(url), nullptr});
+		lbq.at(cat).append({stridx, "...", "...", "", "...", "...", "...", "..."});
+		auto item = lbq.at(cat).back();
+		lbq.set_queue_cell(item, 3, "queued");
+		lbq.mark_rows_dirty();
+		item.value(lbqval_t {*reinterpret_cast<std::wstring*>(url), nullptr});
 		//adjust_lbq_headers();
 		return false;
 	});
 
 
+	msg.make_before(WM_QUEUE_FAVICON, [&](UINT, WPARAM url, LPARAM image, LRESULT *)
+	{
+		auto item = lbq.item_from_value(*reinterpret_cast<const std::wstring*>(url));
+		if(item != lbq.empty_item)
+		{
+			item.value<lbqval_t>().pimg = reinterpret_cast<nana::paint::image*>(image);
+			api::refresh_window(lbq);
+		}
+		return false;
+	});
+
 	msg.make_before(WM_LBQ_ITEMBG, [&](UINT, WPARAM url, LPARAM bg, LRESULT *)
 	{
-		lbq.item_from_value(*reinterpret_cast<std::wstring*>(url)).bgcolor(*reinterpret_cast<nana::color*>(bg));
+		lbq.set_item_bg(*reinterpret_cast<std::wstring*>(url), *reinterpret_cast<nana::color*>(bg));
 		return false;
 	});
 

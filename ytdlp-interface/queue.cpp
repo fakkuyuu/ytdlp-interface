@@ -1,4 +1,8 @@
 ﻿#include "gui.hpp"
+#include "queue_access.hpp"
+#include "queue_columns.hpp"
+#include "queue_drag.hpp"
+#include "history_preview.hpp"
 #include <codecvt>
 #include <nana/gui/filebox.hpp>
 
@@ -9,9 +13,8 @@ void GUI::queue_make_listbox()
 	using namespace util;
 	using ::widgets::theme;
 
-	lbq.sortable(false);
+	lbq.sortable(true);
 	lbq.hilight_checked(true);
-	lbq.column_movable(false);
 	lbq.typeface(paint::font_info {"Calibri", 12});
 	lbq.scheme().item_height_ex = 8;
 	lbq.append_header("#", scale(30));
@@ -23,8 +26,28 @@ void GUI::queue_make_listbox()
 	lbq.append_header("Format note", scale(150));
 	lbq.append_header("Ext", scale(60));
 	lbq.append_header("Filesize", scale(100));
-	lbq.column_movable(false);
-	lbq.column_resizable(false);
+	lbq.append_header("Channel", scale(180));
+	lbq.append_header("Upload date", scale(110));
+	lbq.append_header("Date added", scale(150));
+	lbq.column_movable(true);
+	lbq.column_resizable(true);
+	auto order = conf.column_order;
+	std::sort(order.begin(), order.end());
+	bool valid_order = order.size() == lbq.column_size();
+	for(size_t i = 0; valid_order && i < order.size(); ++i) valid_order = order[i] == i;
+	for(size_t i = 0; i < lbq.column_size(); ++i)
+	{
+		if(valid_order) lbq.move_column(conf.column_order[i], i);
+		if(conf.column_widths.size() == lbq.column_size())
+			lbq.column_at(i).width(scale(std::clamp(conf.column_widths[i], 16u, 8192u)));
+		lbq.set_sort_compare(i, [i](const std::string &a, std::any *, const std::string &b, std::any *, bool reverse)
+		{
+			return queue_columns::less(i,a,b,reverse);
+		});
+	}
+	lbq.column_at(9).visible(conf.col_channel);
+	lbq.column_at(10).visible(conf.col_uploaded);
+	lbq.column_at(11).visible(conf.col_added);
 	lbq.column_at(4).visible(conf.col_eta);
 	lbq.column_at(5).visible(conf.col_format);
 	lbq.column_at(6).visible(conf.col_format_note);
@@ -40,32 +63,33 @@ void GUI::queue_make_listbox()
 		if(arg.is_left_button())
 		{
 			const auto hovered {lbq.cast(point(arg.pos.x, arg.pos.y))};
-			if(!hovered.is_category())
+			if(!hovered.empty() && !hovered.is_category())
 			{
 				show_output();
-				lbq_can_drag = false;
+				drag_url.clear();
 			}
 		}
 	});
 
 	lbq.events().mouse_down([this](const arg_mouse &arg)
 	{
+		drag_url.clear();
+		drag_scroll.stop();
 		const auto hovered {lbq.cast(point(arg.pos.x, arg.pos.y))};
 
 		if(!hovered.is_category())
 		{
 			if(hovered.empty())
 			{
-				lbq_can_drag = false;
-				if(arg.is_left_button() && last_selected)
+				if(arg.is_left_button() && !last_selected.empty())
 				{
 					if(arg.pos.y > dpi_scale(21)) // if below header
-						last_selected = nullptr;
+						last_selected.clear();
 				}
 			}
 			else
 			{
-				auto hovitem {lbq.at(hovered)};
+				auto hovitem {lbq.at(lbq.index_cast(hovered, true))};
 				auto url {hovitem.value<lbqval_t>().url};
 				if(arg.button == mouse::left_button && !arg.ctrl && !arg.shift && url != qurl)
 				{
@@ -75,30 +99,21 @@ void GUI::queue_make_listbox()
 					l_url.update_caption();
 				}
 
-				if(lbq.selected().size() == 1)
-				{
-					lbq_can_drag = true;
-					if(last_selected && last_selected->value<lbqval_t>() == url)
-					{
-						if(!hovitem.selected())
-							hovitem.select(true);
-					}
-				}
-				else lbq_can_drag = false;
+				if(arg.is_left_button() && !arg.ctrl && !arg.shift && queue_loaded)
+					drag_url = url;
 			}
 		}
 	});
 
 	lbq.events().selected([this](const arg_listbox &arg)
 	{
-		static auto item {arg.item};
+		if(clearing_completed) return;
 		auto sel {lbq.selected()};
 		if(arg.item.selected())
 		{
-			if(arg.item.pos() == sel.front())
+			if(!sel.empty() && arg.item.pos() == sel.front())
 			{
-				item = arg.item;
-				last_selected = &item;
+				last_selected = arg.item.value<lbqval_t>().url;
 				const auto &url {arg.item.value<lbqval_t>().url};
 				outbox.current(url);
 				if(url != qurl)
@@ -109,185 +124,66 @@ void GUI::queue_make_listbox()
 				}
 			}
 		}
-		else if(last_selected == nullptr)
+		else if(last_selected.empty())
 			arg.item.select(true);
 	});
 
 	lbq.set_deselect([&](mouse btn) { return btn == mouse::left_button; });
 
-	static color dragging_color {colors::green};
-	static timer scroll_down_timer, scroll_up_timer;
-	static bool dragging {false};
-
-	lbq.events().mouse_move([this](const arg_mouse &arg)
+	auto move_dragged = [this](nana::point pos)
 	{
-		const auto hovered {lbq.cast({arg.pos.x, arg.pos.y})};
-		if(!arg.is_left_button() || !lbq_can_drag || hovered.cat != last_selected->pos().cat) return;
-		dragging = true;
-
-		const auto lines {3};
-		bool autoscroll {true};
-		const auto delay {std::chrono::milliseconds{25}};
-
-		dragging_color = ::widgets::theme::is_dark() ? ::widgets::theme::path_link_fg : colors::green;
-		lbq.auto_draw(false);
-		auto lb {hovered.item != npos ? lbq.at(hovered.cat) : lbq.at(0)};
-		auto selection {lbq.selected()};
-		if(selection.empty())
-		{
-			if(hovered.item != npos)
-			{
-				lbq.at(hovered).select(true);
-				selection = lbq.selected();
-			}
-		}
-		if(selection.size() == 1)
-		{
-			const auto selected {selection[0]};
-			if(hovered.item != npos && hovered.item != selected.item)
-			{
-				std::string seltext0 {lb.at(selected.item).text(0)},
-					seltext1 {lb.at(selected.item).text(1)},
-					seltext2 {lb.at(selected.item).text(2)},
-					seltext3 {lb.at(selected.item).text(3)},
-					seltext4 {lb.at(selected.item).text(4)},
-					seltext5 {lb.at(selected.item).text(5)},
-					seltext6 {lb.at(selected.item).text(6)},
-					seltext7 {lb.at(selected.item).text(7)},
-					seltext8 {lb.at(selected.item).text(8)};
-
-				lbqval_t selval {lb.at(selected.item).value<lbqval_t>()};
-				std::string sel_favicon_url {lbq.favicon_url_from_value(selval)};
-				bool selcheck {lb.at(selected.item).checked()};
-
-				auto hovitem {lb.at(hovered.item)};
-
-				// moving item upward, pushing list downward below insertion point
-				if(hovered.item < selected.item)
-				{
-					for(auto n {selected.item}; n > hovered.item; n--)
-					{
-						auto item {lb.at(n)}, prev_item {lb.at(n - 1)};
-						const auto &val {prev_item.value<lbqval_t>()};
-						item.value(val);
-						item.text(1, prev_item.text(1));
-						item.text(2, prev_item.text(2));
-						item.text(3, prev_item.text(3));
-						item.text(4, prev_item.text(4));
-						item.text(5, prev_item.text(5));
-						item.text(6, prev_item.text(6));
-						item.text(7, prev_item.text(7));
-						item.text(8, prev_item.text(8));
-						item.check(prev_item.checked());
-						if(!conf.common_dl_options)
-							gpopt.caption("Download options for queue item #" + item.text(0));
-						item.fgcolor(item.checked() ? theme::list_check_highlight_fg : lbq.fgcolor());
-						item.select(false);
-					}
-					if(autoscroll)
-					{
-						if(arg.pos.y / util::scale(27) <= 2)
-						{
-							if(!scroll_up_timer.started())
-							{
-								scroll_up_timer.elapse([&arg] {mouse_event(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_WHEEL, arg.pos.x, arg.pos.y, WHEEL_DELTA, 0); });
-								scroll_up_timer.interval(delay);
-								if(scroll_down_timer.started()) scroll_down_timer.stop();
-								lbq.scheme().mouse_wheel.lines = lines;
-								scroll_up_timer.start();
-							}
-						}
-						else
-						{
-							if(scroll_up_timer.started()) scroll_up_timer.stop();
-							if(scroll_down_timer.started()) scroll_down_timer.stop();
-							lbq.scheme().mouse_wheel.lines = lines;
-						}
-					}
-				}
-
-				// moving item downward, pushing list upward above insertion point
-				else
-				{
-					for(auto n(selected.item); n < hovered.item; n++)
-					{
-						auto item {lb.at(n)}, next_item {lb.at(n + 1)};
-						const auto &val {next_item.value<lbqval_t>()};
-						item.value(val);
-						item.text(1, next_item.text(1));
-						item.text(2, next_item.text(2));
-						item.text(3, next_item.text(3));
-						item.text(4, next_item.text(4));
-						item.text(5, next_item.text(5));
-						item.text(6, next_item.text(6));
-						item.text(7, next_item.text(7));
-						item.text(8, next_item.text(8));
-						item.check(next_item.checked());
-						if(!conf.common_dl_options)
-							gpopt.caption("Download options for queue item #" + item.text(0));
-						item.fgcolor(item.checked() ? theme::list_check_highlight_fg : lbq.fgcolor());
-						item.select(false);
-					}
-					if(autoscroll)
-					{
-						if(arg.pos.y > lbq.size().height - 2 * util::scale(27))
-						{
-							if(!scroll_down_timer.started())
-							{
-								scroll_down_timer.elapse([&arg]
-								{
-									mouse_event(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_WHEEL, arg.pos.x, arg.pos.y, -WHEEL_DELTA, 0);
-								});
-								scroll_down_timer.interval(delay);
-								if(scroll_up_timer.started()) scroll_up_timer.stop();
-								lbq.scheme().mouse_wheel.lines = lines;
-								scroll_down_timer.start();
-							}
-						}
-						else
-						{
-							if(scroll_up_timer.started()) scroll_up_timer.stop();
-							if(scroll_down_timer.started()) scroll_down_timer.stop();
-							lbq.scheme().mouse_wheel.lines = lines;
-						}
-					}
-				}
-				hovitem.value(selval);
-				hovitem.check(selcheck);
-				hovitem.text(1, seltext1);
-				hovitem.text(2, seltext2);
-				hovitem.text(3, seltext3);
-				hovitem.text(4, seltext4);
-				hovitem.text(5, seltext5);
-				hovitem.text(6, seltext6);
-				hovitem.text(7, seltext7);
-				hovitem.text(8, seltext8);
-				hovitem.select(true);
-				hovitem.fgcolor(dragging_color);
-				if(!conf.common_dl_options)
-					gpopt.caption("Download options for queue item #" + lb.at(lbq.selected().front().item).text(0));
-				lbq.auto_draw(true);
-			}
-		}
-	});
-
-	static auto dragstop_fn = [this]
-	{
-		dragging = lbq_can_drag = false;
-		auto sel {lbq.selected()};
-		if(sel.empty()) return;
-		auto selitem {lbq.at(sel[0])};
-		selitem.fgcolor(selitem.checked() ? theme::list_check_highlight_fg : lbq.fgcolor());
-		lbq.auto_draw(true);
-		if(scroll_up_timer.started()) scroll_up_timer.stop();
-		if(scroll_down_timer.started()) scroll_down_timer.stop();
-		lbq.scheme().mouse_wheel.lines = 3;
+		if(drag_url.empty() || thr_queue_remove.joinable() || clearing_completed) return false;
+		auto anchor = lbq.item_from_value(drag_url);
+		if(anchor == lbq.empty_item || !anchor.selected() || lbq.selected().size() != 1) return false;
+		if(!queue_drag::move<lbqval_t>(lbq, anchor.pos(), lbq.cast(pos),
+			[this](auto item, size_t col, std::string value) { lbq.set_queue_cell(item, col, std::move(value)); }))
+			return false;
+		lbq.mark_rows_dirty();
+		lbq.refresh_queue_rows();
+		save_queue = true;
+		return true;
 	};
 
-	lbq.events().mouse_up([this](const arg_mouse &arg)
+	drag_scroll.interval(std::chrono::milliseconds{100});
+	drag_scroll.elapse([this, move_dragged]
 	{
-		if(arg.is_left_button() && dragging)
-			dragstop_fn();
+		if(drag_url.empty() || !(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000))
+		{
+			drag_url.clear();
+			drag_scroll.stop();
+			return;
+		}
+		auto pos = api::cursor_position();
+		api::calc_window_point(lbq, pos);
+		auto hit = lbq.cast(pos);
+		if(hit.empty() || hit.is_category()) return;
+		auto cat = lbq.at(hit.cat);
+		auto visible = lbq.visibles();
+		if(visible.empty()) return;
+		bool down = pos.y >= static_cast<int>(lbq.size().height) - scale(24);
+		if(!down && pos.y > scale(48)) return;
+		auto edge = down ? visible.back() : visible.front();
+		if(edge.cat != hit.cat || edge.is_category() ||
+			(down ? edge.item + 1 >= cat.size() : edge.item == 0)) return;
+		if(down) ++edge.item; else --edge.item;
+		lbq.scroll(down, lbq.index_cast(edge, true));
+		move_dragged(pos);
+	});
+	lbq.events().mouse_move([this, move_dragged](const arg_mouse &arg)
+	{
+		if(!arg.is_left_button() || drag_url.empty()) return;
+		if(move_dragged(arg.pos) && !drag_scroll.started()) drag_scroll.start();
+	});
+
+	lbq.events().mouse_up([this, move_dragged](const arg_mouse &arg)
+	{
+		if(arg.is_left_button() && arg.pos.y <= util::scale(30)) save_queue = true;
+		if(arg.is_left_button())
+		{
+			move_dragged(arg.pos);
+			drag_url.clear();
+			drag_scroll.stop();
+		}
 		else if(arg.button == mouse::right_button)
 		{
 			auto url {queue_pop_menu(arg.pos.x, arg.pos.y)};
@@ -300,12 +196,28 @@ void GUI::queue_make_listbox()
 		}
 	});
 
-	lbq.events().mouse_leave([this]
+	lbq.events().mouse_leave([this] { drag_scroll.stop(); });
+}
+
+
+std::vector<std::wstring> GUI::selected_queue_urls()
+{
+	std::vector<std::wstring> urls;
+	for(const auto &pos : lbq.selected())
+		urls.push_back(lbq.at(pos).value<lbqval_t>().url);
+	return urls;
+}
+
+
+void GUI::copy_queue_urls(const std::vector<std::wstring> &urls)
+{
+	std::wstring text;
+	for(const auto &url : urls)
 	{
-		if(queue_panel.visible())
-			if(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0xff00)
-				dragstop_fn();
-	});
+		if(!text.empty()) text += L"\r\n";
+		text += url;
+	}
+	util::set_clipboard_text(hwnd, text);
 }
 
 
@@ -328,8 +240,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 			const auto is_live {bottom.vidinfo_contains("is_live") && bottom.vidinfo["is_live"] ||
 							   bottom.vidinfo_contains("live_status") && bottom.vidinfo["live_status"] == "is_live"};
 			static std::vector<drawerbase::listbox::item_proxy> stoppable, startable;
-			//static std::vector<std::wstring> completed;
-			static listbox::index_pairs completed;
+			std::vector<std::wstring> completed;
 			stoppable.clear();
 			startable.clear();
 			completed.clear();
@@ -337,9 +248,8 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 			{
 				const auto text {item.text(3)};
 				if(text == "done")
-					//completed.push_back(item.value<lbqval_t>().url);
-					completed.push_back(item.pos());
-				else if(text.find("stopped") == -1 && text.find("queued") == -1 && text.find("error") == -1 && text.find("skip") == -1)
+					completed.push_back(item.value<lbqval_t>().url);
+				else if(text.find("stopped") == -1 && !queue_columns::waiting_to_download(text) && text.find("error") == -1 && text.find("skip") == -1)
 					stoppable.push_back(item);
 				else startable.push_back(item);
 			}
@@ -445,6 +355,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 						lbq.auto_draw(false);
 						auto cat {lbq.append(item.text(2))};
 						cat.inline_factory(1, nana::pat::make_factory<inline_widget>());
+						auto batch = nlohmann::json::array();
 						std::wstring first_url_in_list;
 						for(unsigned n {0}; n < count; n++)
 						{
@@ -452,9 +363,11 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 							{
 								auto url {to_wstring(bottom.playlist_info["entries"][n]["url"].get<std::string>())};
 								if(!n) first_url_in_list = url;
-								add_url(url, false, false, cat.position());
+								add_url(url, false, false, cat.position(), false, &batch);
 							}
 						}
+						record_additions(batch);
+						queue_save();
 						if(!first_url_in_list.empty())
 							lbq_erase_url_to_select = first_url_in_list;
 						lbq.auto_draw(true);
@@ -528,22 +441,21 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 				{
 					item.check(!item.checked());
 					if(item.checked())
-						item.text(3, "skip");
-					else item.text(3, "queued");
+						lbq.set_queue_cell(item, 3, "skip");
+					else lbq.set_queue_cell(item, 3, "queued");
 					lbq.refresh_theme();
 					taskbar_overall_progress();
 				}).checked(item.checked());
 
-			if(lbq.at(item.pos().cat).size() > 1)
-			{
-				m.append_splitter();
-				if(!completed.empty())
+			const bool multiple_items = lbq.at(item.pos().cat).size() > 1;
+			if(multiple_items || !completed.empty()) m.append_splitter();
+			if(!completed.empty())
+				m.append("Clear completed", [this, completed](menu::item_proxy)
 				{
-					m.append("Clear completed", [&](menu::item_proxy)
-					{
-						queue_remove_items(completed);
-					});
-				}
+					completed_to_clear.insert(completed.begin(), completed.end());
+				});
+			if(multiple_items)
+			{
 				if(!startable.empty())
 				{
 					m.append("Start all", [&](menu::item_proxy)
@@ -653,7 +565,8 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 			m.append("Remove selected", [this](menu::item_proxy)
 			{
 				const auto sel {lbq.selected()};
-				if(sel.size() == lbq.at(sel.front().cat).size())
+				if(sel.size() == lbq.at(sel.front().cat).size() &&
+					std::all_of(sel.begin(), sel.end(), [&](const auto &p) { return p.cat == sel.front().cat; }))
 					queue_remove_all(sel.front().cat);
 				else queue_remove_items(sel);
 			});
@@ -684,7 +597,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 					check = !check;
 					for(auto item : src)
 					{
-						item.text(3, check ? "skip" : "queued");
+						lbq.set_queue_cell(item, 3, check ? "skip" : "queued");
 						item.check(check);
 					}
 					lbq.refresh_theme();
@@ -700,7 +613,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 						lbq.auto_draw(false);
 						for(auto item : startables_not_done)
 						{
-							item.text(3, "skip");
+							lbq.set_queue_cell(item, 3, "skip");
 							item.check(true);
 						}
 						lbq.refresh_theme();
@@ -714,7 +627,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 						lbq.auto_draw(false);
 						for(auto item : skippers)
 						{
-							item.text(3, "queued");
+							lbq.set_queue_cell(item, 3, "queued");
 							item.check(false);
 						}
 						lbq.refresh_theme();
@@ -728,12 +641,12 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 						lbq.auto_draw(false);
 						for(auto item : startables_not_done)
 						{
-							item.text(3, "skip");
+							lbq.set_queue_cell(item, 3, "skip");
 							item.check(true);
 						}
 						for(auto item : skippers)
 						{
-							item.text(3, "queued");
+							lbq.set_queue_cell(item, 3, "queued");
 							item.check(false);
 						}
 						lbq.refresh_theme();
@@ -742,6 +655,62 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 			}
 		}
 
+		m.append_splitter();
+	}
+
+	if(!sel.empty())
+	{
+		const auto urls = selected_queue_urls();
+		const bool multiple = urls.size() > 1;
+		m.append(multiple ? "Open URLs" : "Open URL", [this, urls](menu::item_proxy)
+		{
+			if(urls.size() > 1)
+			{
+				const auto prompt = L"Open " + std::to_wstring(urls.size()) + L" URLs in your default browser?";
+				if(MessageBoxW(hwnd, prompt.c_str(), L"Open URLs", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+					return;
+			}
+			size_t failed = 0;
+			for(const auto &url : urls)
+			{
+				// Queue files can also contain non-web inputs. Only dispatch browser links.
+				if((_wcsnicmp(url.c_str(), L"https://", 8) && _wcsnicmp(url.c_str(), L"http://", 7)) ||
+					reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+					++failed;
+			}
+			if(failed)
+			{
+				const auto message = L"Could not open " + std::to_wstring(failed) + L" of the selected URLs.";
+				MessageBoxW(hwnd, message.c_str(), L"Open URL", MB_OK | MB_ICONWARNING);
+			}
+		});
+		m.append(multiple ? "Copy URLs" : "Copy URL", [this, urls](menu::item_proxy)
+		{
+			copy_queue_urls(urls);
+		});
+		m.append_splitter();
+	}
+
+	const auto history = removal_history().index();
+	if(history.is_object())
+	{
+		for(bool redo : {false, true})
+		{
+			const auto &actions = history.at(redo ? "redo" : "undo");
+			std::string label = redo ? "Redo" : "Undo";
+			if(!actions.empty()) label += " " + actions.back().at("label").get<std::string>();
+			m.append(label, [this, redo](menu::item_proxy) { history_request = redo ? 1 : -1; })
+				.enabled(!actions.empty() && !thr_queue_remove.joinable());
+		}
+		m.append_splitter();
+	}
+	std::error_code backup_error;
+	if(fs::exists(queue_store().removed_path(), backup_error))
+	{
+		m.append("Undo last Remove all", [this](menu::item_proxy)
+		{
+			restore_removed_items();
+		}).enabled(!thr_queue_remove.joinable() && !thr_menu_start_stop.joinable());
 		m.append_splitter();
 	}
 
@@ -755,6 +724,8 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 		adjust_lbq_headers();
 	};
 
+	if(lbq.sort_col() != nana::npos)
+		m.append("Restore queue order", [this](menu::item_proxy) { lbq.sort_col(0, false); lbq.unsort(); lbq.mark_rows_dirty(); lbq.refresh_window(); });
 	make_columns_menu(m.create_sub_menu(m.append("Extra columns").index()));
 	auto m2 {m.create_sub_menu(m.append("Website column").index())};
 
@@ -817,7 +788,9 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 	}).checked(close_when_finished);
 
 
+	queue_menu_open = true;
 	m.popup_await(lbq, x, y);
+	queue_menu_open = false;
 	vidsel_item.m = nullptr;
 	return url_of_item_to_delete;
 }
@@ -827,6 +800,16 @@ void GUI::queue_remove_all(size_t cat)
 {
 	if(!thr_queue_remove.joinable())
 	{
+		const auto count = lbq.at(cat).size();
+		if(!count) return;
+		const auto prompt = L"Remove " + std::to_wstring(count) +
+			(cat ? L" items from this playlist?" : L" items from the main queue?") +
+			L"\n\nYou can undo this removal from Queue actions.";
+		if(MessageBoxW(hwnd, prompt.c_str(), L"Remove queue items", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+			return;
+		std::unordered_set<std::wstring> urls;
+		for(auto item : lbq.at(cat)) urls.insert(item.value<lbqval_t>().url);
+		if(!record_removal(cat ? "Remove playlist" : "Remove all", urls)) return;
 		bottoms.show(L"");
 		qurl.clear();
 		l_url.update_caption();
@@ -894,24 +877,416 @@ void GUI::queue_remove_all(size_t cat)
 }
 
 
+nlohmann::json GUI::snapshot_queue_entries(const std::unordered_set<std::wstring> &urls)
+{
+	using nlohmann::json;
+	const auto store = queue_store();
+	json entries = json::array();
+	for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
+		for(auto item : lbq.at(cat))
+		{
+			const auto wide = item.value<lbqval_t>().url;
+			if(!urls.contains(wide)) continue;
+			const auto url = nana::to_utf8(wide);
+			qline_t columns;
+			for(size_t i = 0; i < columns.size(); ++i) columns[i] = item.text(i+1);
+			json data;
+			auto &bottom = bottoms.at(wide);
+			if(!bottom.started && !bottom.info_thread.joinable() && !bottom.dl_thread.joinable())
+				bottom.to_json(data, true);
+			else if(store.has_data(url))
+			{
+				data = store.read_data(url);
+				if(!data.is_object()) throw std::runtime_error("Unreadable cached item");
+			}
+			if(data.is_object())
+				data["columns"] = {{"website", columns[0]}, {"title", columns[1]}, {"status", columns[2]},
+					{"eta", columns[3]}, {"format", columns[4]}, {"format_note", columns[5]}, {"ext", columns[6]}, {"fsize", columns[7]}};
+			entries.push_back({{"url", url}, {"category", cat ? lbq.at(cat).text() : ""},
+				{"category_index", cat}, {"position", item.pos().item}, {"columns", columns}, {"data", std::move(data)}});
+		}
+	return entries;
+}
+
+
+bool GUI::record_removal(const std::string &label, const std::unordered_set<std::wstring> &urls)
+{
+	try
+	{
+		auto entries = snapshot_queue_entries(urls);
+		if(entries.size() == urls.size() && removal_history().record(label, entries))
+		{
+			history_request = 0;
+			history_dirty = true;
+			for(const auto &url : urls) restored_completed.erase(url);
+			return true;
+		}
+	}
+	catch(const std::exception &e) { queue_storage::report(infopath, e.what()); }
+	MessageBoxW(hwnd, L"Could not save the undo history. The queue has been kept.", L"Queue history", MB_OK | MB_ICONERROR);
+	return false;
+}
+
+
+void GUI::record_additions(const nlohmann::json &entries)
+{
+	if(entries.empty()) return;
+	history_request = 0;
+	if(!removal_history().record(entries.size() == 1 ? "Add URL" : "Add URLs", entries, true))
+		queue_write_failed = true;
+	history_dirty = true;
+	if(queue_loaded) refresh_history_controls();
+}
+
+
+void GUI::refresh_history_controls()
+{
+	history_dirty = false;
+	auto store = removal_history();
+	auto index = store.index();
+	for(size_t side = 0; side < history_titles.size(); ++side)
+	{
+		auto &titles = history_titles[side];
+		titles.clear();
+		const bool redo = side == 1;
+		auto &button = redo ? redo_button : undo_button;
+		auto stack = redo ? "redo" : "undo";
+		bool available = index.is_object() && !index.at(stack).empty();
+		if(available)
+		{
+			const auto &action = index.at(stack).back();
+			history_erases[side] = redo != action.value("addition", false);
+			auto entries = store.entries(action);
+			available = entries.is_array();
+			std::unordered_set<std::string> subset;
+			const bool filtered = history_erases[side] && action.contains("restored");
+			if(filtered) subset = action.at("restored").get<std::unordered_set<std::string>>();
+			for(const auto &entry : entries)
+			{
+				auto url = entry.at("url").get<std::string>();
+				if(filtered && !subset.contains(url)) continue;
+				auto title = entry.at("columns").at(1).get<std::string>();
+				if(history_erases[side])
+				{
+					auto row = lbq.item_from_value(nana::to_wstring(url));
+					if(row != lbq.empty_item && row.text(2) != "...") title = row.text(2);
+				}
+				titles.emplace_back(std::move(url), std::move(title));
+			}
+		}
+		button.enabled(available);
+		show_history_preview(side);
+	}
+}
+
+
+void GUI::show_history_preview(size_t side)
+{
+	auto &button = side ? redo_button : undo_button;
+	auto &preview = side ? redo_preview : undo_preview;
+	const auto &titles = history_titles[side];
+	std::wstring summary, tooltip;
+	if(!titles.empty())
+	{
+		const std::wstring verb = history_erases[side] ? (side ? L"Remove again: " : L"Remove: ") : (side ? L"Add again: " : L"Restore: ");
+		const std::wstring suffix = titles.size() > 1 ? L" + " + std::to_wstring(titles.size()-1) + L" more" : L"";
+		for(const auto &[url, title] : titles)
+		{
+			auto display = history_preview::decode(title.empty() || title == "..." || title == "---" ? url : title);
+			if(tooltip.empty())
+			{
+				nana::paint::graphics g {{1, 1}};
+				g.typeface(preview.typeface());
+				summary = history_preview::caption(verb, display, suffix, preview.size().width,
+					[&](const std::wstring &text) { return g.text_extent_size(text).width; });
+			}
+			else tooltip += L'\n';
+			tooltip += display;
+		}
+	}
+	preview.caption(summary);
+	const auto tip = history_preview::tooltip(tooltip);
+	button.tooltip(tip);
+	preview.tooltip(tip);
+}
+
+
+void GUI::apply_removal_history()
+{
+	if(!history_request || !queue_loaded || queue_menu_open || clearing_completed ||
+		thr_queue_remove.joinable() || thr_menu_start_stop.joinable()) return;
+	std::unique_lock access {queue_access::mutex, std::try_to_lock};
+	if(!access.owns_lock()) return;
+	const bool redo = history_request > 0;
+	history_request = 0;
+	const auto history = removal_history();
+	auto state = history.index();
+	try
+	{
+		const auto &actions = state.at(redo ? "redo" : "undo");
+		if(actions.empty()) return;
+		const auto &action = actions.back();
+		auto entries = history.entries(action);
+		if(!entries.is_array()) throw std::runtime_error("Invalid queue history snapshot");
+		std::vector<std::string> restored;
+		const bool addition = action.value("addition", false);
+		if(redo != addition)
+		{
+			std::unordered_set<std::wstring> targets;
+			auto keys = nlohmann::json::array();
+			if(action.contains("restored")) keys = action.at("restored");
+			else for(const auto &entry : entries) keys.push_back(entry.at("url"));
+			for(const auto &str : keys)
+			{
+				auto url = nana::to_wstring(str.get<std::string>());
+				if(lbq.item_from_value(url) == lbq.empty_item) continue;
+				auto &bottom = bottoms.at(url);
+				if(bottom.started)
+				{
+					MessageBoxW(hwnd, L"Stop this download before removing it from the queue.", L"Queue history", MB_OK);
+					return;
+				}
+				for(auto thread : {&bottom.info_thread, &bottom.dl_thread})
+					if(thread->joinable() && WaitForSingleObject(thread->native_handle(), 0) != WAIT_OBJECT_0)
+					{
+						if(thread == &bottom.info_thread) bottom.working_info = false;
+						history_request = redo ? 1 : -1;
+						return;
+					}
+				targets.insert(std::move(url));
+			}
+			if(!targets.empty())
+			{
+				auto latest = snapshot_queue_entries(targets);
+				if(!history.update_snapshot(action, latest)) throw std::runtime_error("Could not save queue items");
+				erase_history_rows(targets);
+			}
+			else if(!history.update_snapshot(action, nlohmann::json::array()))
+				throw std::runtime_error("Could not save empty queue action");
+		}
+		else
+		{
+			const auto store = queue_store();
+			for(const auto &entry : entries)
+			{
+				const auto url = entry.at("url").get<std::string>();
+				const auto wide = nana::to_wstring(url);
+				if(lbq.item_from_value(wide) != lbq.empty_item) continue;
+				qline_t cols {};
+				const auto &saved = entry.at("columns");
+				for(size_t i = 0; i < std::min(cols.size(), saved.size()); ++i) cols[i] = saved.at(i).get<std::string>();
+				const auto &data = entry.at("data");
+				const bool done = cols[2] == "done" || store.is_done(url);
+				if(done && !store.mark_done(url)) throw std::runtime_error("Could not save completion record");
+				if(data.is_object() && !store.save_data(url, data)) throw std::runtime_error("Could not restore cached data");
+				const auto name = entry.at("category").get<std::string>();
+				size_t cat = 0;
+				if(entry.at("category_index").get<size_t>() != 0)
+				{
+					for(size_t i = 1; i < lbq.size_categ(); ++i)
+						if(lbq.at(i).text() == name) { cat = i; break; }
+					if(!cat)
+					{
+						auto index = entry.at("category_index").get<size_t>();
+						auto category = index < lbq.size_categ() ? lbq.insert(lbq.at(index), name) : lbq.append(name);
+						category.inline_factory(1, nana::pat::make_factory<inline_widget>());
+						cat = category.position();
+					}
+				}
+				auto pos = std::min(entry.at("position").get<size_t>(), lbq.at(cat).size());
+				auto number = std::to_string(pos + 1);
+				if(pos == lbq.at(cat).size()) lbq.at(cat).append({number});
+				else lbq.insert_item(nana::listbox::index_pair {cat, pos}, number);
+				auto item = lbq.at(cat).at(pos);
+				item.value(lbqval_t {wide, nullptr});
+				auto &bottom = bottoms.add(wide);
+				if(data.is_object()) bottom.from_json(data);
+				bottom.queue_info_ready = !bottom.vidinfo.empty() || !bottom.playlist_info.empty();
+				const auto &info = bottom.playlist_info.empty() ? bottom.vidinfo : bottom.playlist_info;
+				if(cols[8].empty() || cols[8] == "---") cols[8] = queue_columns::channel(info);
+				if(cols[9].empty() || cols[9] == "---") cols[9] = queue_columns::upload_date(info);
+				if(cols[10].empty()) cols[10] = "---";
+				if(done) cols[2] = "done";
+				else if(cols[2] != "skip" && cols[2] != "error" && !cols[2].starts_with("stopped")) cols[2] = "queued";
+				for(size_t i = 0; i < cols.size(); ++i) lbq.set_queue_cell(item, i + 1, cols[i]);
+				item.check(cols[2] == "skip");
+				item.fgcolor(item.checked() ? ::widgets::theme::list_check_highlight_fg : lbq.fgcolor());
+				if(done) restored_completed.insert(wide);
+				else if(!bottom.queue_info_ready) add_url(wide, true, false, cat, true);
+				restored.push_back(url);
+			}
+			for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
+			{
+				size_t n = 0;
+				for(auto item : lbq.at(cat)) item.text(0, std::to_string(++n));
+			}
+			if(lbq.selected().empty() && !restored.empty()) lbq.item_from_value(nana::to_wstring(restored.front())).select(true);
+			adjust_lbq_headers();
+		}
+		history_dirty = true;
+		if(!queue_save() || !history.advance(state, redo, restored)) throw std::runtime_error("Could not save history position");
+	}
+	catch(const std::exception &e)
+	{
+		queue_storage::report(infopath.parent_path() / "queue_history", e.what());
+		queue_write_failed = true;
+		MessageBoxW(hwnd, L"The queue history operation could not be completed.", L"Queue history", MB_OK | MB_ICONERROR);
+	}
+}
+
+
+void GUI::restore_removed_items()
+{
+	if(thr_queue_remove.joinable() || thr_menu_start_stop.joinable()) return;
+	const auto store = queue_store();
+	const auto snapshot = store.removed_items();
+	if(!snapshot.is_object())
+	{
+		MessageBoxW(hwnd, L"Could not read the saved queue.", L"Restore queue", MB_OK | MB_ICONERROR);
+		return;
+	}
+	const auto name = snapshot.at("category").get<std::string>();
+	size_t cat = 0;
+	for(const auto &entry : snapshot.at("entries"))
+	{
+		const auto url = entry.at("url").get<std::string>();
+		const auto wide = nana::to_wstring(url);
+		if(lbq.item_from_value(wide) != lbq.empty_item || store.is_done(url)) continue;
+		if(entry.contains("data") && !store.has_data(url) && !store.save_data(url, entry.at("data")))
+		{
+			queue_save();
+			MessageBoxW(hwnd, L"Could not restore all items. The undo backup has been kept.", L"Restore queue", MB_OK | MB_ICONERROR);
+			return;
+		}
+		if(!name.empty() && !cat)
+		{
+			for(size_t i = 1; i < lbq.size_categ(); ++i)
+				if(lbq.at(i).text() == name) { cat = i; break; }
+			if(!cat)
+			{
+				auto category = lbq.append(name);
+				category.inline_factory(1, nana::pat::make_factory<inline_widget>());
+				cat = category.position();
+			}
+		}
+		add_url(wide, false, false, cat, true);
+	}
+	if(queue_save())
+	{
+		std::error_code ec;
+		fs::remove(store.removed_path(), ec);
+		if(ec) queue_write_failed = true;
+	}
+	adjust_lbq_headers();
+}
+
+
+void GUI::clear_completed_items()
+{
+	if(completed_to_clear.empty() || thr_queue_remove.joinable() || thr_menu_start_stop.joinable() || clearing_completed || queue_menu_open)
+		return;
+	std::unique_lock access {queue_access::mutex, std::try_to_lock};
+	if(!access.owns_lock()) return;
+
+	// A worker may still be starting, waiting on yt-dlp, or finishing. Never
+	// join a running thread on the UI thread: it may need to send a UI message.
+	auto running = [](std::thread &thread)
+	{
+		return thread.joinable() && WaitForSingleObject(thread.native_handle(), 0) != WAIT_OBJECT_0;
+	};
+	std::unordered_set<std::wstring> requests;
+	for(auto it = completed_to_clear.begin(); it != completed_to_clear.end();)
+	{
+		const auto item = lbq.item_from_value(*it);
+		if(item != lbq.empty_item && item.text(3) == "done")
+		{
+			auto &bottom = bottoms.at(*it);
+			if(running(bottom.info_thread) || running(bottom.dl_thread))
+			{
+				++it;
+				continue;
+			}
+			requests.insert(*it);
+		}
+		it = completed_to_clear.erase(it);
+	}
+	if(!completed_to_clear.empty())
+	{
+		completed_to_clear.insert(requests.begin(), requests.end());
+		return;
+	}
+	if(requests.empty() || !record_removal("Clear completed", requests)) return;
+	erase_history_rows(requests);
+}
+
+
+void GUI::erase_history_rows(const std::unordered_set<std::wstring> &requests)
+{
+	clearing_completed = true;
+	std::wstring survivor;
+	for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
+		for(auto item : lbq.at(cat))
+		{
+			const auto url = item.value<lbqval_t>().url;
+			if(!requests.contains(url))
+				if(survivor.empty() || url == qurl) survivor = url;
+		}
+	lbq.auto_draw(false);
+	bottoms.show(survivor);
+	outbox.current(survivor);
+	last_selected.clear();
+	drag_url.clear();
+	for(const auto &url : requests)
+	{
+		auto item = lbq.item_from_value(url);
+		if(item == lbq.empty_item) continue;
+		restored_completed.erase(url);
+		auto &bottom = bottoms.at(url);
+		if(bottom.timer_proc.started()) bottom.timer_proc.stop();
+		if(bottom.info_thread.joinable()) bottom.info_thread.join();
+		if(bottom.dl_thread.joinable()) bottom.dl_thread.join();
+		lbq.erase(item);
+		bottoms.erase(url);
+		outbox.erase(url);
+	}
+	for(size_t cat = lbq.size_categ(); cat-- > 0;)
+	{
+		if(cat && !lbq.size_item(cat)) lbq.erase(cat);
+		else
+		{
+			size_t index = 0;
+			for(auto item : lbq.at(cat)) item.text(0, std::to_string(++index));
+		}
+	}
+	clearing_completed = false;
+	if(!survivor.empty())
+	{
+		last_selected = survivor;
+		lbq.item_from_value(survivor).select(true);
+	}
+	taskbar_overall_progress();
+	adjust_lbq_headers();
+	lbq.auto_draw(true);
+	queue_save();
+}
+
+
 void GUI::queue_remove_items(const nana::listbox::index_pairs &items)
 {
 	using namespace nana;
 
 	if(!thr_queue_remove.joinable())
 	{
+		std::unordered_set<std::wstring> targets;
+		for(const auto &pos : items) targets.insert(lbq.at(pos).value<lbqval_t>().url);
+		if(!record_removal("Remove selected", targets)) return;
 		std::wstring val;
-		if(items.back().item < lbq.at(items.back().cat).size() - 1)
-			val = lbq.at(listbox::index_pair {items.back().cat, items.back().item + 1}).value<lbqval_t>().url;
-		else
-		{
-			for(auto n {items.back()}; n.item != npos; n.item--)
-				if(!lbq.at(n).selected())
-				{
-					val = lbq.at(n).value<lbqval_t>().url;
-					break;
-				}
-		}
+		for(size_t cat = 0; cat < lbq.size_categ(); ++cat)
+			for(auto item : lbq.at(cat))
+			{
+				const auto url = item.value<lbqval_t>().url;
+				if(!targets.contains(url) && (val.empty() || url == qurl)) val = url;
+			}
 		menu_working = true;
 		bottoms.show(to_wstring(val));
 		qurl = to_wstring(val);
@@ -1001,6 +1376,20 @@ void GUI::make_columns_menu(nana::menu *m)
 
 	if(m)
 	{
+		auto extra = [this, m](const char *label, unsigned col, bool &visible)
+		{
+			m->append(label, [this, col, &visible](menu::item_proxy ip)
+			{
+				visible = !visible;
+				ip.checked(visible);
+				lbq.column_at(col).visible(visible);
+				save_queue = true;
+			}).checked(visible);
+		};
+		extra("Channel", 9, conf.col_channel);
+		extra("Upload date", 10, conf.col_uploaded);
+		extra("Date added", 11, conf.col_added);
+		m->append_splitter();
 		m->append("ETA", [this](menu::item_proxy ip)
 		{
 			conf.col_eta = !conf.col_eta;
@@ -1054,102 +1443,157 @@ void GUI::make_columns_menu(nana::menu *m)
 }
 
 
-bool GUI::queue_save()
+void GUI::init_qitems()
 {
-	static std::mutex mtx;
-	std::lock_guard<std::mutex> lock {mtx};
-	if(fn_write_conf && lbq.item_count())
+	const auto saved_queue {conf.unfinished_queue_items};
+	const auto store {queue_store()};
+	auto legacy = queue_storage::read_json(infopath);
+	const auto files = store.startup_files();
+	bool migrated {legacy.is_object()}, found_completed {false};
+	std::unordered_set<std::string> keep;
+
+	lbq.auto_draw(false);
+	for(const auto &[name, urls] : saved_queue)
 	{
-		conf.unfinished_queue_items.clear();
-		for(size_t cat {0}; cat < lbq.size_categ(); cat++)
+		size_t cat {0};
+		for(const auto &url : urls)
 		{
-			auto icat {lbq.at(cat)};
-			if(icat.size())
+			const auto key = queue_storage::key(url);
+			if((!files || files->contains(key + ".done")) && store.is_done(url))
 			{
-				auto &qitems {conf.unfinished_queue_items.emplace_back(icat.text(), std::vector<std::string>{}).second};
-				for(auto item : icat)
+				found_completed = true;
+				continue;
+			}
+			keep.insert(key);
+			bool cached = files ? files->contains(key + ".json") : store.has_data(url);
+			if(legacy.contains(url) && !cached)
+			{
+				cached = store.save_data(url, std::move(legacy[url]));
+				if(!cached)
 				{
-					auto text {item.text(3)};
-					if(text != "done" && (text != "error" || text == "error" && conf.cb_save_errors))
-						qitems.push_back(nana::to_utf8(item.value<lbqval_t>().url));
+					migrated = false;
+					queue_write_failed = true;
 				}
 			}
+			if(!name.empty() && !cat)
+			{
+				auto category {lbq.append(name)};
+				category.inline_factory(1, nana::pat::make_factory<inline_widget>());
+				cat = category.position();
+			}
+			add_url(nana::to_wstring(url), false, false, cat, true, nullptr, cached);
 		}
-		return fn_write_conf();
 	}
-	return true;
+	if(migrated)
+	{
+		std::error_code ec;
+		fs::remove(infopath, ec);
+	}
+
+	queue_loaded = true;
+	if(found_completed && !queue_save())
+		for(const auto &[name, urls] : saved_queue)
+			for(const auto &url : urls)
+				keep.insert(queue_storage::key(url));
+	// Active information workers may already be writing temporary files.
+	store.prune(keep, true);
+
+	if(!lbq.item_count())
+		items_initialized = true;
+	lbq.auto_draw(true);
+	adjust_lbq_headers();
+
+	queue_autostart_pending = conf.cb_queue_autostart && lbq.item_count();
 }
 
 
-void GUI::queue_save_data(size_t max_qitems_to_process)
+bool GUI::queue_save()
 {
+	if(std::this_thread::get_id() != main_thread_id)
+	{
+		save_queue = true;
+		return true;
+	}
+	lbq.mark_rows_dirty();
+	if(!queue_loaded || !fn_write_conf)
+		return true;
+
+	conf.column_order.clear();
+	conf.column_widths.clear();
+	for(size_t i = 0; i < lbq.column_size(); ++i)
+	{
+		conf.column_order.push_back(static_cast<unsigned>(lbq.column_at(i, true).position(false)));
+		conf.column_widths.push_back(MulDiv(lbq.column_at(i).width(), 96, nana::API::screen_dpi(true)));
+	}
+	conf.queue_added_dates.clear();
 	conf.unfinished_queue_items.clear();
-	unfinished_qitems_data.clear();
-	unsigned unfinished_qitems_with_data {0};
 	for(size_t cat {0}; cat < lbq.size_categ(); cat++)
 	{
 		auto icat {lbq.at(cat)};
-		if(icat.size())
+		std::vector<std::string> urls;
+		for(auto item : icat)
 		{
-			for(auto item : icat)
+			const auto status {item.text(3)};
+			if(status != "done")
 			{
-				auto text {item.text(3)};
-				if(text != "done" && (text != "error" || text == "error" && conf.cb_save_errors))
-				{
-					auto &bot {bottoms.at(item.value<lbqval_t>())};
-					if(!bot.vidinfo.empty() || !bot.playlist_info.empty())
-						unfinished_qitems_with_data++;
-				}
+				auto url = nana::to_utf8(item.value<lbqval_t>().url);
+				auto date = item.text(11);
+				if(!date.empty() && date != "---") conf.queue_added_dates[url] = date;
+				urls.push_back(std::move(url));
 			}
 		}
+		if(!urls.empty())
+			conf.unfinished_queue_items.emplace_back(icat.text(), std::move(urls));
 	}
+	if(fn_write_conf())
+		return true;
 
-	if(unfinished_qitems_with_data <= 50 || max_qitems_to_process != -1)
+	queue_write_failed = true;
+	return false;
+}
+
+
+void GUI::queue_save_item(gui_bottom &bottom, const qline_t &columns, bool include_output)
+{
+	if(bottom.vidinfo.empty() && bottom.playlist_info.empty())
+		return;
+
+	try
 	{
-		size_t qitems_processed {0};
-		for(size_t cat {0}; cat < lbq.size_categ() && qitems_processed < max_qitems_to_process; cat++, qitems_processed++)
-		{
-			auto icat {lbq.at(cat)};
-			if(icat.size())
-			{
-				auto &qitems {conf.unfinished_queue_items.emplace_back(icat.text(), std::vector<std::string>{}).second};
-				for(auto item : icat)
-				{
-					auto text {item.text(3)};
-					if(text != "done" && (text != "error" || text == "error" && conf.cb_save_errors))
-					{
-						const auto wurl {item.value<lbqval_t>().url};
-						const auto url {nana::to_utf8(wurl)};
-						qitems.push_back(url);
-						auto &bottom {bottoms.at(url)};
-						if(!bottom.vidinfo.empty() || !bottom.playlist_info.empty())
-						{
-							if(max_qitems_to_process == -1 || bottom.playlist_info.empty() || bottom.playlist_info["entries"].size() <= 10)
-							{
-								auto &j {unfinished_qitems_data[url]};
-								bottom.to_json(j);
-								j["columns"]["website"] = item.text(1);
-								j["columns"]["status"] = text;
-								j["columns"]["eta"] = item.text(4);
-								j["columns"]["format"] = item.text(5);
-								j["columns"]["format_note"] = item.text(6);
-								j["columns"]["ext"] = item.text(7);
-								j["columns"]["fsize"] = item.text(8);
-							}
-						}
-					}
-				}
-			}
-		}
-		if(fs::exists(infopath))
-		{
-			std::error_code ec;
-			fs::remove(infopath, ec);
-		}
-		if(!unfinished_qitems_data.empty())
-			std::ofstream {infopath} << unfinished_qitems_data;
+		nlohmann::json data;
+		bottom.to_json(data, include_output);
+		const auto &status {columns[2]};
+		const bool idle {status == "skip" || status == "error" || status.starts_with("stopped")};
+		data["columns"] = {
+			{"website", columns[0]}, {"title", columns[1]}, {"status", idle ? status : "queued"},
+			{"eta", idle ? columns[3] : "---"}, {"format", columns[4]},
+			{"format_note", columns[5]}, {"ext", columns[6]}, {"fsize", columns[7]}
+		};
+		if(!queue_store().save_data(nana::to_utf8(bottom.url), std::move(data)))
+			queue_write_failed = true;
 	}
-	else fm_loading(true);
+	catch(const std::exception &e)
+	{
+		queue_storage::report(infopath.parent_path() / "unfinished_qitems", e.what());
+		queue_write_failed = true;
+	}
+}
+
+
+bool GUI::queue_save_data()
+{
+	for(size_t cat {0}; cat < lbq.size_categ(); cat++)
+		for(auto item : lbq.at(cat))
+		{
+			const auto status {item.text(3)};
+			if(status == "done")
+				continue;
+			auto &bottom {bottoms.at(item.value<lbqval_t>())};
+			if(bottom.queue_info_ready && !bottom.started && !bottom.dl_thread.joinable())
+				queue_save_item(bottom, {item.text(1), item.text(2), status, item.text(4),
+					item.text(5), item.text(6), item.text(7), item.text(8)}, true);
+		}
+	return queue_save();
 }
 
 
@@ -1161,6 +1605,7 @@ void GUI::queue_remove_item(std::wstring url, bool save)
 		const auto cat {item.pos().cat};
 		if(item != lbq.empty_item)
 		{
+			if(!record_removal("Remove item", {url})) return;
 			auto &bottom {bottoms.at(url)};
 			if(lbq.at(cat).size() > 1)
 				for(auto it {item}; it != lbq.at(cat).end(); it++)

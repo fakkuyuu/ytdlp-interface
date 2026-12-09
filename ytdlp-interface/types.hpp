@@ -7,6 +7,7 @@
 #include <thread>
 #include <mutex>
 #include "json.hpp"
+#include "queue_appearance.hpp"
 
 #define WM_SET_QLINE_TEXT (WM_APP + 0x0001)
 #define WM_LBQ_AUTODRAW (WM_APP + 0x0002)
@@ -26,9 +27,10 @@
 #define WM_COLORED_AREA_CLEAR (WM_APP + 0x0010)
 #define WM_PROGEX_CAPTION (WM_APP + 0x0011)
 #define WM_OUTBOX_APPEND (WM_APP + 0x0012)
+#define WM_QUEUE_FAVICON (WM_APP + 0x0014)
 #define WM_PROGEX_VALUE (WM_APP + 0x0013)
 
-using qline_t = std::array<std::string, 8>;
+using qline_t = std::array<std::string, 11>;
 
 
 struct version_t
@@ -107,6 +109,10 @@ struct settings_t
 	std::wstring fmt1, fmt2, output_template {output_template_default}, playlist_indexing {playlist_indexing_default},
 		output_template_bandcamp {output_template_default_bandcamp}, proxy;
 	std::string argset, cookie_options, aria_options {"-x 6"}, sub_langs, sub_format, github_token;
+	std::map<std::string, std::string> queue_added_dates;
+	std::vector<unsigned> column_order, column_widths;
+	bool start_downloads_on_add {false};
+	bool col_channel {false}, col_uploaded {false}, col_added {false};
 	std::vector<std::string> argsets;
 	std::vector<std::pair<std::string, std::vector<std::string>>> unfinished_queue_items;
 	std::unordered_set<std::wstring> outpaths;
@@ -130,6 +136,7 @@ struct settings_t
 	std::vector<int> sblock_mark, sblock_remove;
 	std::wstring url_passed_as_arg;
 	theme_t theme_dark {true}, theme_light;
+	queue_appearance::settings queue_colors;
 	void to_jpreset(nlohmann::json &j) const;
 	void from_jpreset(const nlohmann::json &j);
 	void from_preset(const settings_t &p);
