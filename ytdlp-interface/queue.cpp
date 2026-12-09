@@ -2,6 +2,7 @@
 #include "queue_access.hpp"
 #include "queue_columns.hpp"
 #include "queue_drag.hpp"
+#include "history_preview.hpp"
 #include <codecvt>
 #include <nana/gui/filebox.hpp>
 
@@ -984,47 +985,29 @@ void GUI::show_history_preview(size_t side)
 	auto &button = side ? redo_button : undo_button;
 	auto &preview = side ? redo_preview : undo_preview;
 	const auto &titles = history_titles[side];
-	std::string summary, tooltip;
+	std::wstring summary, tooltip;
 	if(!titles.empty())
 	{
-		const std::string verb = history_erases[side] ? (side ? "Remove again: " : "Remove: ") : (side ? "Add again: " : "Restore: ");
-		const std::string suffix = titles.size() > 1 ? " + " + std::to_string(titles.size()-1) + " more" : "";
+		const std::wstring verb = history_erases[side] ? (side ? L"Remove again: " : L"Remove: ") : (side ? L"Add again: " : L"Restore: ");
+		const std::wstring suffix = titles.size() > 1 ? L" + " + std::to_wstring(titles.size()-1) + L" more" : L"";
 		for(const auto &[url, title] : titles)
 		{
-			const auto &name = title.empty() || title == "..." || title == "---" ? url : title;
-			// Sanitize display text without changing the stored URL or metadata.
-			auto display = nlohmann::json::parse(nlohmann::json(name).dump(-1, ' ', false,
-				nlohmann::json::error_handler_t::replace)).get<std::string>();
+			auto display = history_preview::decode(title.empty() || title == "..." || title == "---" ? url : title);
 			if(tooltip.empty())
 			{
 				nana::paint::graphics g {{1, 1}};
 				g.typeface(preview.typeface());
-				const auto &prefix = verb;
-				const auto ellipsis = nana::to_utf8(L"\u2026");
-				const auto width = preview.size().width;
-				std::string short_name;
-				for(size_t pos = 0; pos < display.size();)
-				{
-					auto end = pos + 1;
-					while(end < display.size() && (static_cast<unsigned char>(display[end]) & 0xc0) == 0x80) ++end;
-					auto next = display.substr(0, end);
-					if(width && g.text_extent_size(prefix + next + (end < display.size() ? ellipsis : "") + suffix).width > width)
-					{
-						short_name += ellipsis;
-						break;
-					}
-					short_name = std::move(next);
-					pos = end;
-				}
-				summary = prefix + short_name + suffix;
+				summary = history_preview::caption(verb, display, suffix, preview.size().width,
+					[&](const std::wstring &text) { return g.text_extent_size(text).width; });
 			}
-			else tooltip += '\n';
+			else tooltip += L'\n';
 			tooltip += display;
 		}
 	}
 	preview.caption(summary);
-	button.tooltip(tooltip);
-	preview.tooltip(tooltip);
+	const auto tip = history_preview::tooltip(tooltip);
+	button.tooltip(tip);
+	preview.tooltip(tip);
 }
 
 

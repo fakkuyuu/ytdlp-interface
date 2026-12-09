@@ -1,5 +1,7 @@
 #include "../ytdlp-interface/queue_status_cell.hpp"
 #include "../ytdlp-interface/queue_drag.hpp"
+#include "../ytdlp-interface/history_preview.hpp"
+#include <nana/gui/widgets/label.hpp>
 #include <nana/gui/widgets/form.hpp>
 #include <nana/paint/pixel_buffer.hpp>
 #include <cassert>
@@ -159,4 +161,18 @@ int main()
 	}
 	assert(other.back().value<std::string>() == "other");
 	assert(!queue_drag::move<std::string>(list, cat.back().pos(), other.back().pos(), set_cell));
+
+	const std::wstring emoji_title = L"Let the lens cook \U0001f4f8\U0001f525 日本語";
+	const std::string legacy_title = "Let the lens cook \xed\xa0\xbd\xed\xb3\xb8\xed\xa0\xbd\xed\xb4\xa5 日本語";
+	assert(history_preview::decode(legacy_title) == emoji_title);
+	assert(history_preview::decode("Let the lens cook \xf0\x9f\x93\xb8\xf0\x9f\x94\xa5 日本語") == emoji_title);
+	assert(history_preview::decode("a\xed\xa0\xbdZ").back() == L'Z');
+	assert(nana::to_wstring(history_preview::tooltip(emoji_title)) == emoji_title);
+	nana::label preview{form};
+	auto measure = [](const std::wstring &s) { return s.size(); };
+	auto summary = history_preview::caption(L"Restore: ", emoji_title, L" + 8 more", 100, measure);
+	preview.caption(summary);
+	assert(preview.caption_wstring() == L"Restore: " + emoji_title + L" + 8 more");
+	assert(history_preview::caption(L"", L"a\U0001f4f8bc", L"", 3, measure) == L"a\u2026");
+	assert(history_preview::caption(L"", L"a\U0001f4f8bc", L"", 4, measure) == L"a\U0001f4f8\u2026");
 }
