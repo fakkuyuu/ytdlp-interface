@@ -60,7 +60,7 @@ private:
 		thr_queue_remove, thr_ver_deno, thr_releases_deno, thr_updater_deno;
 	CComPtr<ITaskbarList3> i_taskbar;
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
-	const std::string ver_tag {"v2.20.0"}, title {"ytdlp-interface " + ver_tag + " (fakkuyuu fork r11)"};
+	const std::string ver_tag {"v2.20.0"}, title {"ytdlp-interface " + ver_tag + " (fakkuyuu fork r12)"};
 	const unsigned MINW {900}, MINH {700}; // min client area size
 	std::wstring last_selected, drag_url;
 	std::unordered_set<std::wstring> completed_to_clear;
@@ -99,6 +99,7 @@ private:
 			is_ytplaylist {false}, is_ytchan {false}, is_bcplaylist {false}, is_bclink {false}, is_bcchan {false}, is_yttab {false},
 			is_scplaylist {false}, cbtime {false}, cbthumb {false}, cbsubs {false}, cbkeyframes {false}, cbmp3 {false}, cbargs {false};
 
+		std::atomic_bool started_on_add {false};
 		std::atomic_bool working {false}, graceful_exit {false}, working_info {true}, started {false}, queue_info_ready {false}, fetching_metadata {false};
 		fs::path outpath, outfile, merger_path, download_path, printed_path;
 		nlohmann::json vidinfo, playlist_info;
@@ -296,6 +297,10 @@ private:
 	void queue_remove_all(size_t cat = 0);
 	void restore_removed_items();
 	queue_storage::history removal_history() const { return queue_storage::history(infopath.parent_path() / "queue_history"); }
+	widgets::cbox start_on_add {queue_panel, "Start downloads on add"};
+	std::list<std::wstring> pending_added_urls;
+	std::atomic_bool added_download_finished {false};
+	void process_added_downloads();
 	widgets::Button undo_button {queue_panel, "", true}, redo_button {queue_panel, "", true};
 	widgets::Label undo_preview {queue_panel, ""}, redo_preview {queue_panel, ""};
 	bool history_dirty {true};
@@ -317,7 +322,7 @@ private:
 	std::wstring queue_pop_menu(int x, int y);
 
 	void make_columns_menu(nana::menu *m = nullptr);
-	bool process_queue_item(std::wstring url);
+	bool process_queue_item(std::wstring url, bool on_add = false);
 	void make_form();
 	void make_form_bottom();
 	void make_message_handlers();

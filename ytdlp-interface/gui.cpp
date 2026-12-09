@@ -164,6 +164,7 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 					}
 				}
 		}
+		process_added_downloads();
 	});
 	tqueue.start();
 
@@ -284,7 +285,7 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 }
 
 
-bool GUI::process_queue_item(std::wstring url)
+bool GUI::process_queue_item(std::wstring url, bool on_add)
 {
 	using widgets::theme;
 	auto &bottom {bottoms.at(url)};
@@ -297,6 +298,7 @@ bool GUI::process_queue_item(std::wstring url)
 	{
 		if(qurl == url)
 			btndl.caption("Stop download");
+		bottom.started_on_add = on_add;
 		bottom.started = true;
 		bottom.idx_error = 0;
 		taskbar_overall_progress();
@@ -737,7 +739,7 @@ bool GUI::process_queue_item(std::wstring url)
 			queue_save_item(bottom, {item.text(1), item.text(2), "queued", "---",
 				item.text(5), item.text(6), item.text(7), item.text(8)});
 
-		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url, expected_files, collection]
+		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url, expected_files, collection, on_add]
 		{
 			queue_access::worker access;
 			working = true;
@@ -1034,7 +1036,9 @@ bool GUI::process_queue_item(std::wstring url)
 				if(qurl == url)
 					btndl.caption("Start download");
 				bottom.started = false;
-				if(!start_next_urls(url)) // if no more urls are startable
+				if(on_add)
+					added_download_finished = true;
+				else if(!start_next_urls(url)) // if no more urls are startable
 				{
 					if(pwr_shutdown || pwr_hibernate || pwr_sleep)
 					{
@@ -1048,7 +1052,7 @@ bool GUI::process_queue_item(std::wstring url)
 				}
 				if(working && bottom.dl_thread.joinable())
 					bottom.dl_thread.detach();
-				if(close_when_finished)
+				if(!on_add && close_when_finished)
 					close();
 			}
 		});
@@ -1091,7 +1095,7 @@ bool GUI::process_queue_item(std::wstring url)
 		if(qurl == url)
 			btndl.caption("Start download");
 		bottom.started = false;
-		if(conf.cb_autostart)
+		if(conf.cb_autostart && !bottom.started_on_add)
 			start_next_urls(url);
 		else if(i_taskbar) i_taskbar->SetProgressState(hwnd, TBPF_NOPROGRESS);
 		return false; // stopped
@@ -1114,6 +1118,10 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 		auto &bottom {bottoms.add(url)};
 		if(!refresh)
 		{
+			if(restoring)
+				pending_added_urls.remove(url);
+			else if(conf.start_downloads_on_add)
+				pending_added_urls.push_back(url);
 			const auto key = to_utf8(url);
 			if(!restoring) conf.queue_added_dates[key] = queue_columns::now();
 			const auto date = conf.queue_added_dates.find(key);
@@ -2435,6 +2443,50 @@ void GUI::taskbar_overall_progress()
 }
 
 
+void GUI::process_added_downloads()
+{
+	if((pending_added_urls.empty() && !added_download_finished) || g_exiting || !queue_loaded ||
+		queue_autostart_pending || queue_menu_open || thr_queue_remove.joinable() || thr_menu_start_stop.joinable())
+		return;
+
+	// A finishing worker can also start the next queue item. Reserve slots on the
+	// UI thread while workers are idle, without waiting for one to release the UI.
+	std::unique_lock access {queue_access::mutex, std::try_to_lock};
+	if(!access.owns_lock()) return;
+	unsigned active = 0;
+	for(const auto &entry : bottoms)
+		if(entry.second->started) ++active;
+
+	for(auto it = pending_added_urls.begin(); it != pending_added_urls.end();)
+	{
+		auto item = lbq.item_from_value(*it);
+		if(item == lbq.empty_item || !bottoms.contains(*it) || item.checked() ||
+			!queue_columns::waiting_to_download(item.text(3)) || bottoms.at(*it).started)
+		{
+			it = pending_added_urls.erase(it);
+			continue;
+		}
+		if(active >= conf.max_concurrent_downloads) break;
+		auto &bottom = bottoms.at(*it);
+		if(bottom.info_thread.joinable())
+		{
+			++it;
+			continue;
+		}
+		auto url = *it;
+		it = pending_added_urls.erase(it);
+		if(bottom.vidinfo.empty() && bottom.playlist_info.empty()) continue;
+		if(process_queue_item(url, true)) ++active;
+	}
+	if(pending_added_urls.empty() && added_download_finished.exchange(false) && !active)
+	{
+		access.unlock();
+		if(close_when_finished) close();
+		else if(pwr_shutdown || pwr_hibernate || pwr_sleep) start_suspend_fm = true;
+	}
+}
+
+
 void GUI::on_btn_dl(std::wstring url)
 {
 	use_ffmpeg_location = !ffmpeg_location_in_conf_file();
@@ -2469,7 +2521,8 @@ unsigned GUI::start_next_urls(std::wstring current_url)
 					if(item == current_item)
 						continue;
 					auto status_text {item.text(3)};
-					if(queue_columns::waiting_to_download(status_text))
+					if(queue_columns::waiting_to_download(status_text) && bottoms.contains(item.value<lbqval_t>().url) &&
+						!bottoms.at(item.value<lbqval_t>().url).started)
 					{
 						auto pos {item.pos()};
 						if(pos.cat <= current_pos.cat && pos.item < current_pos.item)

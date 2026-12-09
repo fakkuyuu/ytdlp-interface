@@ -30,9 +30,17 @@ void GUI::make_form()
 
 	plc_queue.div(R"(
 		vert <lbq> <weight=20> 
-		<weight=25 <btn_settings weight=106> <weight=15> <l_url> <weight=15> <btn_qact weight=126>>
+		<weight=25 <btn_settings weight=106> <weight=15> <l_url> <weight=10> <start_on_add weight=170> <weight=10> <btn_qact weight=126>>
 		<weight=5><weight=26 <undo_button weight=86><weight=6><undo_preview><weight=10><redo_button weight=86><weight=6><redo_preview>>
 	)");
+	plc_queue["start_on_add"] << start_on_add;
+	start_on_add.check(conf.start_downloads_on_add);
+	start_on_add.events().checked([this]
+	{
+		conf.start_downloads_on_add = start_on_add.checked();
+		if(!conf.start_downloads_on_add) pending_added_urls.clear();
+		queue_save();
+	});
 	plc_queue["undo_button"] << undo_button;
 	plc_queue["redo_button"] << redo_button;
 	plc_queue["undo_preview"] << undo_preview;
@@ -877,7 +885,7 @@ void GUI::make_message_handlers()
 				if(bottoms.at(url).started)
 					lbq.set_queue_cell(item, 3, "processing");
 				else return true;
-				if(conf.cb_lengthyproc && bottoms.contains(url) && !bottoms.at(url).is_playlist())
+				if(conf.cb_lengthyproc && !bottoms.at(url).started_on_add && !bottoms.at(url).is_playlist())
 				{
 					auto &bottom {bottoms.at(url)};
 					if(!bottom.received_procmsg)
