@@ -4,6 +4,7 @@
 #include "icons.hpp"
 
 #include <regex>
+#include <string_view>
 #include <cmath>
 #include <set>
 #include <codecvt>
@@ -1950,6 +1951,8 @@ bool GUI::apply_theme(bool dark)
 	}
 
 	bgcolor(theme::fmbg);
+	queue_panel.bgcolor(theme::fmbg);
+	start_on_add.bgcolor(theme::fmbg);
 	refresh_widgets();
 	lbq.refresh_theme();
 
@@ -2387,11 +2390,16 @@ bool GUI::is_ytlink(std::wstring url)
 
 bool GUI::is_ytchan(std::wstring url)
 {
+	// The watch endpoint also accepts parameters before v (e.g. app=desktop).
+	const auto path = std::wstring_view{url}.substr(0, url.find_first_of(L"?#"));
+	if(path.ends_with(L"youtube.com/watch"))
+		return false;
+
 	if(url.find(L"youtube.com/c/") != -1 || url.find(L"youtube.com/@") != -1 ||
 		url.find(L"youtube.com/channel/") != -1 || url.find(L"youtube.com/user/") != -1)
 		return true;
 	auto pos {url.find(L"youtube.com/")};
-	if(pos != -1 && url.size() > pos + 12 && url.find(L"watch?v=") == -1 && url.find(L"list=") == -1 && url.find(L"/live/") == -1
+	if(pos != -1 && url.size() > pos + 12 && url.find(L"list=") == -1 && url.find(L"/live/") == -1
 		&& url.find(L"music.youtube.com") == -1 && url.find(L"youtube.com/clip/") == -1 && url.find(L"youtube.com/shorts/") == -1)
 		return true;
 	return false;
