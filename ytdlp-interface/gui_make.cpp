@@ -13,7 +13,7 @@ void GUI::make_form()
 			<Bottom weight=325 vert
 				<prog weight=30> 
 				<separator weight=3>
-				<weight=20 <> <expcol weight=20>>
+				<weight=20 <> <l_preset weight=200> <weight=10> <expcol weight=20>>
 				<gpopt weight=220> <gpopt_spacer weight=20>
 				<weight=35 <> <btn_ytfmtlist weight=190> <ytfmt_spacer weight=20> <btncopy weight=328> <btncopy_spacer weight=20> 
 					<btnq weight=180> <weight=20> <btndl weight=200> <>>
@@ -81,6 +81,104 @@ void GUI::make_form()
 
 	btn_settings.events().click([this] { fm_settings(); });
 	btn_qact.tooltip("Pops up a menu with actions that can be performed on\nthe queue items (same as right-clicking on the queue).");
+
+	l_preset.events().click([this] { fm_settings("presets"); });
+
+	l_preset.events().mouse_up([this] (const arg_mouse &arg)
+	{
+		if(arg.button == mouse::right_button)
+		{
+			using namespace nana;
+			const auto current_preset {current_preset_name()};
+			::widgets::Menu m;
+			m.item_pixels(24);
+			nana::menu *saveto {nullptr}, *load {nullptr};
+
+			if(current_preset == "<unsaved preset>")
+			{
+				if(!conf_presets.empty())
+				{
+					if(conf_presets.size() == 1)
+					{
+						m.append("Save to \"" + conf_presets.begin()->first + '\"', [this](menu::item_proxy)
+						{
+							conf_presets.begin()->second.from_preset(conf);
+							l_preset.caption(conf_presets.begin()->first);
+							change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
+						});
+
+						m.append("Load \"" + conf_presets.begin()->first + '\"', [this](menu::item_proxy)
+						{
+							conf.from_preset(conf_presets.begin()->second);
+							sync_widgets_with_preset();
+							l_preset.caption(conf_presets.begin()->first);
+							change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
+						});
+					}
+					else
+					{
+						saveto = m.create_sub_menu(m.append("Save to").index());
+						load = m.create_sub_menu(m.append("Load").index());
+						for(const auto &el : conf_presets)
+						{
+							saveto->append(el.first, [this](menu::item_proxy item)
+							{
+								conf_presets[item.text()].from_preset(conf);
+								l_preset.caption(item.text());
+								change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
+							});
+
+							load->append(el.first, [this](menu::item_proxy item)
+							{
+								conf.from_preset(conf_presets[item.text()]);
+								sync_widgets_with_preset();
+								l_preset.caption(item.text());
+								change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
+							});
+						}
+					}
+					if(!m.size())
+					{
+						m.append("Save to new preset...", [this](menu::item_proxy)
+						{
+							fm_settings("presets");
+						});
+					}
+				}
+			}
+			else
+			{
+				for(const auto &el : conf_presets)
+				{
+					if(el.first != current_preset)
+					{
+						m.append("Switch to \"" + el.first + '\"', [this](menu::item_proxy item)
+						{
+							const auto pos1 {item.text().find_first_of('\"')},
+							           pos2 {item.text().find_last_of('\"')};
+							std::string name;
+							if(pos1 != -1 && pos2 != -1 && (pos2 - pos1 > 1))
+								name = item.text().substr(pos1 + 1, pos2 - pos1 - 1);
+							conf.from_preset(conf_presets[name]);
+							sync_widgets_with_preset();
+							l_preset.caption(name);
+							change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
+						});
+					}
+				}
+				if(!m.size())
+				{
+					m.append("There is no preset to switch to!", [this](menu::item_proxy)
+					{
+						fm_settings("presets");
+					});
+				}
+			}
+
+			if(m.size())
+				m.popup_await(l_preset, arg.pos.x, arg.pos.y);
+		}
+	});
 
 	l_url.events().mouse_enter([this]
 	{
@@ -236,13 +334,18 @@ void GUI::make_form()
 
 		conf.argset = bottoms.current().argset;
 
+		auto pfmsaving {fm_alert("Saving metadata for unfinshed queue items", "Please wait...", false)};
+		pfmsaving->show();
+		api::refresh_window(*pfmsaving);
 		if(!queue_save_data() && errno)
 		{
+			pfmsaving->hide();
 			std::string error {std::strerror(errno)};
 			::widgets::msgbox mbox {*this, "ytdlp-interface - error writing settings file"};
 			mbox.icon(msgbox::icon_error);
 			(mbox << confpath.string() << "\n\nAn error occured when trying to save the settings file:\n\n" << error)();
 		}
+		pfmsaving->hide();
 		auto pfm {fm_alert("Shutting down active yt-dlp instances", "Please wait...", false)};
 		if(bottoms.joinable_info_threads() || bottoms.joinable_dl_threads())
 		{
@@ -328,6 +431,7 @@ void GUI::make_form_bottom()
 	btndl.enabled(false);
 	plc["prog"] << prog;
 	plc["separator"] << separator;
+	plc["l_preset"] << l_preset;
 	plc["expcol"] << expcol;
 	plc["gpopt"] << gpopt;
 	plc["btncopy"] << btncopy;
@@ -339,6 +443,7 @@ void GUI::make_form_bottom()
 	plc.field_display("separator", true);
 	plc.field_display("btncopy", false);
 	plc.field_display("btncopy_spacer", false);
+	plc.field_display("l_preset", conf.cb_show_preset);
 	show_btnfmt(false);
 
 	prog.amount(1000);
@@ -374,32 +479,30 @@ void GUI::make_form_bottom()
 	gpopt["btnlabel"] << btnlabel;
 	gpopt["btnerase"] << btnerase;
 
-		const auto dpi {API::screen_dpi(true)};
-		if(dpi >= 240)
-		{
-			btnerase.image(arr_erase48_png, sizeof arr_erase48_png);
-			btnerase.image_disabled(arr_erase48_disabled_png, sizeof arr_erase48_disabled_png);
-		}
-		else if(dpi >= 192)
-		{
-			btnerase.image(arr_erase32_png, sizeof arr_erase32_png);
-			btnerase.image_disabled(arr_erase32_disabled_png, sizeof arr_erase32_disabled_png);
-		}
-		else if(dpi > 96)
-		{
-			btnerase.image(arr_erase22_ico, sizeof arr_erase22_ico);
-			btnerase.image_disabled(arr_erase22_disabled_ico, sizeof arr_erase22_disabled_ico);
-		}
-		else
-		{
-			btnerase.image(arr_erase16_ico, sizeof arr_erase16_ico);
-			btnerase.image_disabled(arr_erase16_disabled_ico, sizeof arr_erase16_disabled_ico);
-		}
+	const auto dpi {API::screen_dpi(true)};
+	if(dpi >= 240)
+	{
+		btnerase.image(arr_erase48_png, sizeof arr_erase48_png);
+		btnerase.image_disabled(arr_erase48_disabled_png, sizeof arr_erase48_disabled_png);
+	}
+	else if(dpi >= 192)
+	{
+		btnerase.image(arr_erase32_png, sizeof arr_erase32_png);
+		btnerase.image_disabled(arr_erase32_disabled_png, sizeof arr_erase32_disabled_png);
+	}
+	else if(dpi > 96)
+	{
+		btnerase.image(arr_erase22_ico, sizeof arr_erase22_ico);
+		btnerase.image_disabled(arr_erase22_disabled_ico, sizeof arr_erase22_disabled_ico);
+	}
+	else
+	{
+		btnerase.image(arr_erase16_ico, sizeof arr_erase16_ico);
+		btnerase.image_disabled(arr_erase16_disabled_ico, sizeof arr_erase16_disabled_ico);
+	}
 
 	tbrate.multi_lines(false);
 
-	//for(auto &str : conf.argsets)
-	//	com_args.push_back(to_utf8(str));
 	for(int n {0}; n < conf.argsets.size(); n++)
 	{
 		const auto argset {to_utf8(conf.argsets[n])};
@@ -414,12 +517,16 @@ void GUI::make_form_bottom()
 		if(!arg.getting)
 		{
 			bottoms.current().argset = conf.argset = com_args.caption();
+			l_preset.caption(current_preset_name());
+			change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
 		}
 	});
 
 	com_args.events().selected([&]
 	{
 		conf.argset = com_args.caption();
+		l_preset.caption(current_preset_name());
+		change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
 		if(conf.common_dl_options && api::focus_window() == com_args)
 		{
 			for(auto &pbot : bottoms)
@@ -478,6 +585,8 @@ void GUI::make_form_bottom()
 				}
 			}
 			else bottoms.current().argset = com_args.caption();
+			l_preset.caption(current_preset_name());
+			change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
 		}
 	});
 
@@ -489,6 +598,8 @@ void GUI::make_form_bottom()
 			com_args.erase(idx);
 			com_args.caption("");
 			conf.argsets.erase(conf.argsets.begin() + idx);
+			l_preset.caption(current_preset_name());
+			change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
 			auto size {conf.argsets.size()};
 			if(size && idx == size) idx--;
 			com_args.option(idx);
@@ -523,7 +634,7 @@ void GUI::make_form_bottom()
 		return wc == keyboard::backspace || wc == keyboard::del || ((isdigit(wc) || wc == '.') && tbrate.text().size() < 5 || selcount);
 	});
 
-	tbrate.events().focus([this](const arg_focus &arg)
+	tbrate.events().focus([&](const arg_focus &arg)
 	{
 		if(!arg.getting)
 		{
@@ -534,6 +645,8 @@ void GUI::make_form_bottom()
 				tbrate.caption(str);
 			}
 			GUI::conf.ratelim = tbrate.to_double();
+			l_preset.caption(current_preset_name());
+			change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
 		}
 	});
 
@@ -566,6 +679,8 @@ void GUI::make_form_bottom()
 		{
 			auto &curbot {bottoms.current()};
 			curbot.ratelim_unit = conf.ratelim_unit = com_rate.option();
+			l_preset.caption(current_preset_name());
+			change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
 			if(conf.common_dl_options && com_rate == api::focus_window())
 				bottoms.propagate_misc_options(curbot);
 		}
@@ -577,6 +692,8 @@ void GUI::make_form_bottom()
 		{
 			auto &curbot {bottoms.current()};
 			curbot.com_chap = conf.com_chap = com_chap.option();
+			l_preset.caption(current_preset_name());
+			change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
 			if(conf.common_dl_options)
 				bottoms.propagate_misc_options(curbot);
 		}
@@ -673,7 +790,7 @@ void GUI::make_form_bottom()
 
 	btn_ytfmtlist.events().click([this] { fm_formats(); });
 
-	l_outpath.events().click([this]
+	l_outpath.events().click([&]
 	{
 		auto &outpath {bottoms.current().outpath};
 
@@ -751,6 +868,8 @@ void GUI::make_form_bottom()
 			auto curpos {api::cursor_position()};
 			m.popup_await(nullptr, curpos.x - 142, curpos.y);
 			queue_panel.focus();
+			l_preset.caption(current_preset_name());
+			change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
 		}
 	});
 
@@ -767,6 +886,8 @@ void GUI::make_form_bottom()
 		{
 			auto &curbot {bottoms.current()};
 			conf.cbtime = curbot.cbtime = cbtime.checked();
+			l_preset.caption(current_preset_name());
+			change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
 			if(conf.common_dl_options && cbtime == api::focus_window())
 				bottoms.propagate_cb_options(curbot);
 		}
@@ -777,6 +898,8 @@ void GUI::make_form_bottom()
 		{
 			auto &curbot {bottoms.current()};
 			conf.cbthumb = curbot.cbthumb = cbthumb.checked();
+			l_preset.caption(current_preset_name());
+			change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
 			if(conf.common_dl_options && cbthumb == api::focus_window())
 				bottoms.propagate_cb_options(curbot);
 		}
@@ -787,6 +910,8 @@ void GUI::make_form_bottom()
 		{
 			auto &curbot {bottoms.current()};
 			conf.cbsubs = curbot.cbsubs = cbsubs.checked();
+			l_preset.caption(current_preset_name());
+			change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
 			if(conf.common_dl_options && cbsubs == api::focus_window())
 				bottoms.propagate_cb_options(curbot);
 		}
@@ -797,6 +922,8 @@ void GUI::make_form_bottom()
 		{
 			auto &curbot {bottoms.current()};
 			conf.cbkeyframes = curbot.cbkeyframes = cbkeyframes.checked();
+			l_preset.caption(current_preset_name());
+			change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
 			if(conf.common_dl_options && cbkeyframes == api::focus_window())
 				bottoms.propagate_cb_options(curbot);
 		}
@@ -807,6 +934,8 @@ void GUI::make_form_bottom()
 		{
 			auto &curbot {bottoms.current()};
 			conf.cbmp3 = curbot.cbmp3 = cbmp3.checked();
+			l_preset.caption(current_preset_name());
+			change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
 			if(conf.common_dl_options && cbmp3 == api::focus_window())
 				bottoms.propagate_cb_options(curbot);
 		}
@@ -817,6 +946,8 @@ void GUI::make_form_bottom()
 		{
 			auto &curbot {bottoms.current()};
 			conf.cbargs = curbot.cbargs = cbargs.checked();
+			l_preset.caption(current_preset_name());
+			change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
 			if(conf.common_dl_options && cbargs == api::focus_window())
 				bottoms.propagate_cb_options(curbot);
 		}
@@ -846,7 +977,9 @@ void GUI::make_form_bottom()
 	});
 
 	queue_panel.focus();
-	plc.collocate();
+	//plc.collocate();
+	l_preset.caption(current_preset_name());
+	change_field_attr(plc, "l_preset", "weight", l_preset.text_size().width, true);
 }
 
 
@@ -1171,8 +1304,20 @@ void GUI::make_message_handlers()
 		}
 		if(wparam == VK_ESCAPE)
 		{
-			close();
-			return false;
+			if(conf.esckey_action)
+			{
+				if(conf.esckey_action == 1)
+				{
+					if((::widgets::msgbox {*this, "Escape key confirmation", MB_YESNO} << "Do you want to exit?")() == IDYES)
+					{
+						close();
+						return false;
+					}
+					else return true;
+				}
+				close();
+				return false;
+			}
 		}
 		else if(wparam == VK_TAB)
 		{
@@ -1289,7 +1434,7 @@ void GUI::make_message_handlers()
 	msg.make_before(WM_LBQ_NEWITEM, [&](UINT, WPARAM cat, LPARAM url, LRESULT *)
 	{
 		auto stridx {std::to_string(lbq.at(cat).size() + 1)};
-		lbq.at(cat).append({stridx, "...", "...", "", "...", "...", "...", "..."});
+		lbq.at(cat).append({stridx, "...", "...", "", "...", "...", "...", "...", "...", "...", "...", "..."});
 		auto item = lbq.at(cat).back();
 		lbq.set_queue_cell(item, 3, "queued");
 		lbq.mark_rows_dirty();
@@ -1309,6 +1454,7 @@ void GUI::make_message_handlers()
 		}
 		return false;
 	});
+
 
 	msg.make_before(WM_LBQ_ITEMBG, [&](UINT, WPARAM url, LPARAM bg, LRESULT *)
 	{

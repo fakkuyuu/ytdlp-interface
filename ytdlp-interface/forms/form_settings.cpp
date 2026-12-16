@@ -17,14 +17,16 @@ public:
 	}
 };
 
-void GUI::fm_settings()
+void GUI::fm_settings(std::string requested_start_page)
 {
 	using widgets::theme;
 	static std::string start_page {"ytdlp"};
+	if(!requested_start_page.empty())
+		start_page = requested_start_page;
 	unsigned initial_maxdl {conf.max_concurrent_downloads};
 
 	themed_form fm {nullptr, *this, {}, appear::decorate<appear::minimize, appear::sizable>{}};
-	fm.center(820, 656);
+	fm.center(820, 660);
 	fm.caption(title + " - settings");
 	fm.bgcolor(theme::fmbg);
 	fm.snap(conf.cbsnap);
@@ -84,7 +86,7 @@ void GUI::fm_settings()
 		<weight=28 <l_esc> <weight=20> <l_close>>
 	)");
 
-	std::string vertext {ver_tag + " (" + (X64 ? "64-bit)" : "32-bit)") +
+	std::string vertext {ver_tag + "-r" + std::to_string(fork_update::revision) + " (" + (X64 ? "64-bit)" : "32-bit)") +
 		"\n<color=0x url=\"https://github.com/ErrorFlynn/ytdlp-interface\">https://github.com/ErrorFlynn/ytdlp-interface</>"};
 	std::string about_text {""};
 
@@ -101,7 +103,6 @@ void GUI::fm_settings()
 		l_view {about, "Switch view (queue/output)"}, l_fname {about, "Set file name of queue item"}, l_copy {about, "Copy selected URL(s)"}, 
 		l_delitem {about, "Delete queue item(s)"}, l_close {about, "Close window"}, l_winpos {about, "Reset window size and position"};
 
-	//about["title"] << title;
 	about["pnl_header"] << pnl_header;
 	about["l_about_ver"] << l_about_ver;
 	about["about_sep1"] << about_sep1;
@@ -173,7 +174,6 @@ void GUI::fm_settings()
 		cbsnap {gui, "Snap windows to screen edges"}, cbminw {gui, "No minimum width for the main window"},
 		cb_premium {ytdlp, "[YouTube] For 1080p, prefer the \"premium\" format with enhanced bitrate"},
 		cb_android {ytdlp, "[YouTube] Use the Android player client for video extraction"},
-		cb_save_errors {queuing, "Save queue items with \"error\" status to the settings file"},
 		cb_clear_done {queuing, "Automatically remove completed items (with \"done\" status)"},
 		cb_formats_fsize_bytes {gui, "Formats window: display file sizes with exact byte value"},
 		cb_add_on_focus {queuing, "When the main window is activated, automatically add the URL from clipboard"},
@@ -477,7 +477,6 @@ void GUI::fm_settings()
 		<weight=25 <cb_autostart weight=508>> <weight=20>
 		<weight=25 <cb_common weight=408>> <weight=20>
 		<weight=25 <cb_queue_autostart>> <weight=20>
-		<weight=25 <cb_save_errors>> <weight=20>
 		<weight=25 <cb_clear_done>> <weight=20>
 		<weight=25 <cb_add_on_focus>> <weight=20>
 		<weight=25 <cb_display_custom_filenames>>
@@ -494,7 +493,6 @@ void GUI::fm_settings()
 	queuing["cb_autostart"] << cb_autostart;
 	queuing["cb_common"] << cb_common;
 	queuing["cb_queue_autostart"] << cb_queue_autostart;
-	queuing["cb_save_errors"] << cb_save_errors;
 	queuing["cb_clear_done"] << cb_clear_done;
 	queuing["cb_add_on_focus"] << cb_add_on_focus;
 	queuing["cb_display_custom_filenames"] << cb_display_custom_filenames;
@@ -509,28 +507,52 @@ void GUI::fm_settings()
 			<weight=20> <btn_edit_theme weight=155>
 		>
 		<weight=20> <sep3 weight=3> <weight=20>
-		<weight=25 <cbsnap> <btn_queue_colors weight=155>> <weight=20> <weight=25 <cbminw weight=75%> <>> <weight=20>
-		<weight=25 <cb_formats_fsize_bytes>> <weight=20>
-		<weight=25 <l_opendlg_origin weight=345> <cb_origin_curdir>> <weight=10>
-		<weight=25 <opendlg_spacer weight=345> <cb_origin_progdir>> <weight=20>
+		<weight=25 <cbsnap> <btn_queue_colors weight=155>> <weight=15> <weight=25 <cbminw weight=75%> <>> <weight=15>
+		<weight=25 <cb_formats_fsize_bytes>> <weight=15>
+		<weight=25 <cb_show_preset>> <weight=22>
+		<gui_sep2 weight=3> <weight=20>
+		<weight=25 <l_escape>> <weight=5>
+		<weight=25 <cb_esc_nothing weight=110> <weight=20> <cb_esc_confirm weight=170> <weight=20> <cb_esc_exit weight=60>> <weight=20>
+		<weight=25 <l_opendlg_origin weight=345>> <weight=5>
+		<weight=25 <cb_origin_curdir weight=200> <weight=20> <cb_origin_progdir weight=160>> <weight=30>
 		<gui_sep1 weight=3> <weight=20>
-		<l_token_info weight=90> <weight=20> <tb_token weight=34>
+		<l_token_info weight=110> <weight=20> <tb_token weight=34>
 	)");
 
-	widgets::cbox cb_custom_dark_theme {gui, "Use custom dark color theme"},
-		cb_custom_light_theme {gui, "Use custom light color theme"};
+	widgets::cbox cb_custom_dark_theme {gui, "Use custom dark color theme"}, cb_custom_light_theme {gui, "Use custom light color theme"}, cb_esc_exit {gui, "Exit"},
+		cb_show_preset {gui, "Show config preset indicator in the main window"}, cb_esc_nothing {gui, "Do nothing"}, cb_esc_confirm {gui, "Ask for confirmation"};
 	widgets::Button btn_edit_theme {gui, "Edit custom theme", true};
 	widgets::Button btn_queue_colors {gui, "Queue colors...", true};
 	btn_queue_colors.events().click([&] { fm_queue_colors(fm); });
 	btn_edit_theme.events().click([&] { fm_colors(fm); });
-	widgets::Separator gui_sep1 {gui, "GitHub access"};
-	widgets::Label l_token_info {gui, ""};
+	widgets::Separator gui_sep1 {gui, "GitHub access"}, gui_sep2 {gui};
+	widgets::Label l_token_info {gui, ""}, l_escape {gui, "When pressing the Escape key in the main window:"};
 	l_token_info.text_align(nana::align::left, nana::align_v::top);
 	widgets::Textbox tb_token {gui};
 	tb_token.caption(conf.github_token);
 	tb_token.padding(0, 5, 0, 5);
 	tb_token.line_wrapped(true);
 	tb_token.typeface(nana::paint::font_info {"Tahoma", 10});
+
+	gui.events().resizing([&](const nana::arg_resizing &arg)
+	{
+		static bool first {true};
+		if(first)
+			change_field_attr(gui.get_place(), "l_token_info", "weight", l_token_info.measure(arg.width-20).height, true);
+		else change_field_attr(gui.get_place(), "l_token_info", "weight", l_token_info.measure(arg.width-gui.scrollable()*20).height, true);
+		first = false;
+	});
+
+	l_escape.text_align(nana::align::left, nana::align_v::center);
+
+	cb_show_preset.check(conf.cb_show_preset);
+	cb_show_preset.events().checked([&]
+	{
+		conf.cb_show_preset = cb_show_preset.checked();
+		get_place().field_display("l_preset", conf.cb_show_preset);
+		collocate();
+	});
+
 
 	std::string token_info_text {"The program queries GitHub for version information using GitHub's REST API. Unauthenticated queries are limited to 60 requests per hour, "
 		"while authenticated ones are limited to 5000 requests per hour. If you have a GitHub "
@@ -587,6 +609,12 @@ void GUI::fm_settings()
 	gui["gui_sep1"] << gui_sep1;
 	gui["l_token_info"] << l_token_info;
 	gui["tb_token"] << tb_token;
+	gui["cb_show_preset"] << cb_show_preset;
+	gui["cb_esc_nothing"] << cb_esc_nothing;
+	gui["cb_esc_confirm"] << cb_esc_confirm;
+	gui["cb_esc_exit"] << cb_esc_exit;
+	gui["l_escape"] << l_escape;
+	gui["gui_sep2"] << gui_sep2;
 
 	presets.div(R"(vert
 		<l_pinfo weight=100px> <weight=18> <sep weight=3> <weight=20>
@@ -775,7 +803,6 @@ void GUI::fm_settings()
 
 	update_preset_widgets = [&]
 	{
-		cb_save_errors.check(true);
 		cb_clear_done.check(conf.cb_clear_done);
 		cb_add_on_focus.check(conf.cb_add_on_focus);
 		cb_display_custom_filenames.check(conf.cb_display_custom_filenames);
@@ -825,30 +852,7 @@ void GUI::fm_settings()
 		sb_maxdl.value(std::to_string(conf.max_concurrent_downloads));
 		sb_maxinfo.value(std::to_string(conf.max_data_threads));
 
-		com_args.caption(conf.argset);
-		com_chap.option(conf.com_chap);
-		com_rate.option(conf.ratelim_unit);
-		bottoms.current().outpath = conf.outpath;
-		l_outpath.caption(conf.outpath.u8string());
-		bot_showing = true;
-		cbsubs.check(conf.cbsubs);
-		cbthumb.check(conf.cbthumb);
-		cbtime.check(conf.cbtime);
-		cbkeyframes.check(conf.cbkeyframes);
-		cbmp3.check(conf.cbmp3);
-		cbargs.check(conf.cbargs);
-		bot_showing = false;
-
-		if(conf.ratelim)
-			tbrate.caption(util::format_double(conf.ratelim, 1));
-		else tbrate.caption("");
-
-		if(conf.common_dl_options)
-		{
-			bottoms.propagate_args_options(bottom);
-			bottoms.propagate_cb_options(bottom);
-			bottoms.propagate_misc_options(bottom);
-		}
+		sync_widgets_with_preset();
 	};
 
 	cb_formats_fsize_bytes.check(conf.cb_formats_fsize_bytes);
@@ -954,6 +958,20 @@ void GUI::fm_settings()
 		nana::api::refresh_window(tree);
 	});
 
+	nana::radio_group rgesc;
+	rgesc.add(cb_esc_nothing);
+	rgesc.add(cb_esc_confirm);
+	rgesc.add(cb_esc_exit);
+	if(!conf.esckey_action)
+		cb_esc_nothing.check(true);
+	else if(conf.esckey_action == 1)
+		cb_esc_confirm.check(true);
+	else cb_esc_exit.check(true);
+	rgesc.on_checked([&](const nana::arg_checkbox &arg)
+	{
+		conf.esckey_action = rgesc.checked();
+	});
+
 	nana::radio_group rg;
 	rg.add(cbtheme_dark);
 	rg.add(cbtheme_light);
@@ -1020,7 +1038,6 @@ void GUI::fm_settings()
 		conf.cookie_options = tb_cookies.caption();
 		conf.update_self_only = cb_selfonly.checked();
 		conf.cb_premium = cb_premium.checked();
-		conf.cb_save_errors = cb_save_errors.checked();
 		conf.cb_clear_done = cb_clear_done.checked();
 		conf.cb_formats_fsize_bytes = cb_formats_fsize_bytes.checked();
 		conf.cb_add_on_focus = cb_add_on_focus.checked();
@@ -1085,9 +1102,6 @@ void GUI::fm_settings()
 		}
 		lb_presets.auto_draw(true);
 	};
-
-	cb_save_errors.enabled(false);
-	cb_save_errors.tooltip("Unfinished downloads are always kept for recovery.");
 
 	cb_premium.tooltip("This option lets you override your video codec preference, in the case when a video\n"
 		"has format 616 available (which has the \"premium\" bitrate). For example, if you're\ndownloading a 1080p video and "
@@ -1259,6 +1273,8 @@ void GUI::fm_settings()
 	{
 		start_page = tree.selected_page();
 		update_conf();
+		l_preset.caption(current_preset_name());
+		change_field_attr(get_place(), "l_preset", "weight", l_preset.text_size().width, true);
 
 		if(conf.max_concurrent_downloads > initial_maxdl && lbq.item_count() > 1)
 		{
@@ -1356,11 +1372,13 @@ void GUI::fm_settings()
 			{
 				cb_chan_stable.enabled(false);
 				cb_chan_nightly.enabled(false);
+				cb_chan_master.enabled(false);
 			}
 			else
 			{
 				cb_chan_stable.enabled(true);
 				cb_chan_nightly.enabled(true);
+				cb_chan_master.enabled(true);
 			}
 			nana::api::refresh_window(updater);
 		}
@@ -1373,10 +1391,11 @@ void GUI::fm_settings()
 		}
 		else if(name == "gui")
 		{
-			const auto w_gui {gui.size().width};
-			change_field_attr(gui.get_place(), "l_token_info", "weight", l_token_info.measure(w_gui).height, true);
-			gui.collocate();
 			nana::api::refresh_window(gui);
+		}
+		else if(name == "ytdlp")
+		{
+			nana::api::refresh_window(ytdlp);
 		}
 	});
 	
@@ -1488,7 +1507,7 @@ void GUI::make_updater_page(themed_form &parent)
 		<weight=25 <l_ffmpeg weight=132> <weight=10> <l_ffmpeg_path> > <weight=20>
 		<weight=30 <l_ver_ytdlp weight=170> <weight=10> <l_ytdlp_text> > <weight=11>
 		<weight=30 <l_ver_ffmpeg weight=170> <weight=10> <l_ffmpeg_text> > <weight=13>
-		<channel weight=25 <l_channel weight=170> <weight=20> <cb_chan_stable weight=75> <weight=10> <cb_chan_nightly weight=85> <> >
+		<channel weight=25 <l_channel weight=170> <weight=20> <cb_chan_stable weight=75> <weight=10> <cb_chan_nightly weight=85> <weight=10> <cb_chan_master weight=85> <> >
 		<channel_spacer weight=17> <weight=25 <weight=14> <cb_ffplay>> <weight=20>
 		<weight=30 <prog_misc>> <weight=25>
 		<weight=30 <> <btn_update_ytdlp weight=150> <weight=20> <btn_update_ffmpeg weight=160> <> >
@@ -1530,6 +1549,7 @@ void GUI::make_updater_page(themed_form &parent)
 	cb_selfonly.create(updater, "Only extract ytdlp-interface.exe from the downloaded archive");
 	cb_chan_stable.create(updater, "Stable");
 	cb_chan_nightly.create(updater, "Nightly");
+	cb_chan_master.create(updater, "Master");
 	cb_ffplay.create(updater, "When updating ffmpeg, also extract \"ffplay.exe\"");
 	prog_updater.create(updater);
 	prog_updater_misc.create(updater);
@@ -1550,6 +1570,7 @@ void GUI::make_updater_page(themed_form &parent)
 	updater["l_channel"] << l_channel;
 	updater["cb_chan_stable"] << cb_chan_stable;
 	updater["cb_chan_nightly"] << cb_chan_nightly;
+	updater["cb_chan_master"] << cb_chan_master;
 	updater["cb_ffplay"] << cb_ffplay;
 	updater["l_ver_ytdlp"] << l_ver_ytdlp;
 	updater["l_ver_ffmpeg"] << l_ver_ffmpeg;
@@ -1568,26 +1589,33 @@ void GUI::make_updater_page(themed_form &parent)
 	updater["btn_update_deno"] << btn_update_deno;
 	updater["prog_deno"] << prog_updater_deno;
 
-	cb_selfonly.check(conf.update_self_only);
+	cb_selfonly.check(true);
+	cb_selfonly.enabled(false);
 	cb_startup.check(conf.get_releases_at_startup);
 	cb_ffplay.check(conf.cb_ffplay);
 	cb_chan_stable.radio(true);
 	cb_chan_nightly.radio(true);
+	cb_chan_master.radio(true);
 
 	cb_chan_stable.tooltip("\"Stable\" releases are well tested and have no major bugs,\n"
-		"but there's a relatively long time until one comes out.");
+		"but there's a relatively long time until one comes out.\n\nIt's <bold>not recommended</> to use this channel if downloading\nfrom YouTube, "
+		"because it doesn't keep up with the frequent\nchanges YouTube makes, which can result in errors or missing\nformats.");
 	cb_chan_nightly.tooltip("\"Nightly\" releases come out every day around midnight\nUTC and contain the latest patches and changes. "
-		"This is\nthe recommended channel for regular users of yt-dlp.");
+		"\n\n<bold>This is the recommended channel</> for most users.");
+	cb_chan_master.tooltip("The master channel offers \"canary\" releases that publish\nafter each push to the master branch. This channel\n"
+		"will always provide the very latest fixes and features,\nbut may be prone to bugs or regressions.\n\nYou should probably only use this channel "
+		"when there's\nan outage on the nightly channel.");
 	std::string selfonly_tip {"To update the program, an archive is downloaded from GitHub,\nwhich contains the following files:\n\n<bold>7z.dll\n"};
 	selfonly_tip += win7 || !X64 ? "libwinpthread-1.dll\nqjs.exe\n" : "deno.exe\n";
 	selfonly_tip += "ffmpeg.exe\nffprobe.exe\nyt-dlp.exe\nytdlp-interface.exe</>\n\nCheck this option if you don't want your current "
 		"versions of\nyt-dlp and ffmpeg to be overwritten with those in the archive.";
-	cb_selfonly.tooltip(selfonly_tip);
+	cb_selfonly.tooltip("Fork releases update the executable only.");
 
 	if(!rgp_chan.size())
 	{
 		rgp_chan.add(cb_chan_stable);
 		rgp_chan.add(cb_chan_nightly);
+		rgp_chan.add(cb_chan_master);
 	}
 
 	btn_changes.typeface(nana::paint::font_info {"Segoe UI", 12, {800}});
@@ -1902,6 +1930,7 @@ void GUI::make_updater_page(themed_form &parent)
 			{
 				cb_chan_stable.enabled(true);
 				cb_chan_nightly.enabled(true);
+				cb_chan_master.enabled(true);
 			}
 			btn_update_ytdlp.enable(ver_ytdlp_latest != ver_ytdlp);
 			if(!btn_update_ytdlp.enabled())
@@ -1937,15 +1966,16 @@ void GUI::make_updater_page(themed_form &parent)
 	{
 		if(arg.widget->checked())
 		{
-			bool was_nightly {conf.ytdlp_nightly};
-			conf.ytdlp_nightly = arg.widget->handle() == cb_chan_nightly;
+			const auto prev_chan {conf.ytdlp_update_channel};
+			conf.ytdlp_update_channel = (arg.widget->handle() == cb_chan_nightly) + (arg.widget->handle() == cb_chan_master) * 2;
 			const auto fname {url_latest_ytdlp.substr(url_latest_ytdlp.rfind('/') + 1)};
-			if(was_nightly && !conf.ytdlp_nightly || !was_nightly && conf.ytdlp_nightly || url_latest_ytdlp.empty() || fname != conf.ytdlp_path.filename().string())
+			if(prev_chan != conf.ytdlp_update_channel || url_latest_ytdlp.empty() || fname != conf.ytdlp_path.filename().string())
 			{
 				if(thr_releases_ytdlp.joinable())
 					thr_releases_ytdlp.detach();
 				cb_chan_stable.enabled(false);
 				cb_chan_nightly.enabled(false);
+				cb_chan_master.enabled(false);
 				l_ytdlp_text.error_mode(false);
 				l_ytdlp_text.caption("checking...");
 				get_latest_ytdlp(parent);
@@ -1958,80 +1988,27 @@ void GUI::make_updater_page(themed_form &parent)
 
 void GUI::updater_display_version()
 {
+	btn_update.enabled(false);
+	btn_changes.enabled(false);
+	if(!X64 || win7)
+	{
+		l_vertext.caption("Fork updates require Windows 10/11 x64");
+		return;
+	}
 	if(releases.empty())
 	{
-		l_vertext.error_mode(true);
-		l_vertext.caption("failed to get from GitHub!");
-		if(!inet_error.empty())
-			l_vertext.tooltip(inet_error);
+		l_vertext.error_mode(!inet_error.empty());
+		l_vertext.caption(inet_error.empty() ? "No published fork builds" : "Failed to check fork releases");
+		l_vertext.tooltip(inet_error);
+		return;
 	}
-	else
-	{
-		std::string tag_name {releases[0]["tag_name"]}, vertext;
-		if(is_tag_a_new_version(tag_name))
-		{
-			if(!X64 && releases[0]["assets"].size() < 2)
-			{
-				l_vertext.error_mode(true);
-				l_vertext.caption(tag_name + " lacks a 32-bit package!");
-				return;
-			}
-			if(win7 && releases[0]["assets"].size() < 4)
-			{
-				l_vertext.error_mode(true);
-				l_vertext.caption(tag_name + " lacks a Win7 package!");
-				return;
-			}
-			vertext = tag_name + " (new version)";
-			btn_update.enabled(true);
-
-			std::map<std::string, std::string> arc_urls;
-			auto j_assets {releases[0]["assets"]};
-			for(const auto &asset : j_assets)
-			{
-				if(asset.contains("name"))
-				{
-					const auto name {asset["name"].get<std::string>()};
-					arc_urls[name] = asset["browser_download_url"];
-				}
-			}
-			std::string arc_url;
-			if(X64)
-			{
-				if(win7)
-				{
-					if(arc_urls.contains("ytdlp-interface_win7.7z"))
-						arc_url = arc_urls["ytdlp-interface_win7.7z"];
-					else arc_url = j_assets[2]["browser_download_url"];
-				}
-				else
-				{
-					if(arc_urls.contains("ytdlp-interface.7z"))
-						arc_url = arc_urls["ytdlp-interface.7z"];
-					else arc_url = j_assets[0]["browser_download_url"];
-				}
-			}
-			else
-			{
-				if(win7)
-				{
-					if(arc_urls.contains("ytdlp-interface_x86_win7.7z"))
-						arc_url = arc_urls["ytdlp-interface_x86_win7.7z"];
-					else arc_url = j_assets[3]["browser_download_url"];
-				}
-				else
-				{
-					if(arc_urls.contains("ytdlp-interface_x86.7z"))
-						arc_url = arc_urls["ytdlp-interface_x86.7z"];
-					else arc_url = j_assets[1]["browser_download_url"];
-				}
-			}
-			btn_update.tooltip(arc_url);
-		}
-		else vertext = tag_name + " (current)";
-		l_vertext.caption(vertext);
-		btn_changes.enabled(true);
-	}
+	const auto tag = releases[0]["tag_name"].get<std::string>();
+	const bool newer = is_tag_a_new_version(tag);
+	l_vertext.error_mode(false);
+	l_vertext.caption(newer ? tag + " (new version)" : "Fork r" + std::to_string(fork_update::revision) + " (up to date)");
+	btn_update.enabled(newer);
+	if(newer) btn_update.tooltip(fork_update::url(tag));
+	btn_changes.enabled(true);
 };
 
 
@@ -2122,96 +2099,31 @@ void GUI::updater_display_version_deno()
 
 void GUI::updater_update_self(themed_form &parent)
 {
-	queue_save_data();
 	static fs::path arc_path;
 	static bool btnffmpeg_state, btnytdlp_state;
-	arc_path = fs::temp_directory_path() / (X64 ? (win7 ? "ytdlp-interface_win7.7z" : "ytdlp-interface.7z") : (win7 ? "ytdlp-interface_x86_win7.7z" : "ytdlp-interface_x86.7z"));
+	arc_path = fs::temp_directory_path() / "ytdlp-interface.7z";
 	if(btn_update.caption() == "Update")
 	{
+		if(!X64 || win7 || releases.empty() || !fork_update::valid(releases[0])) return;
+		const auto tag = releases[0]["tag_name"].get<std::string>();
+		if(!is_tag_a_new_version(tag)) return;
+		if(!queue_save_data() || queue_write_failed)
+		{
+			::widgets::msgbox mbox {parent, "Queue recovery"};
+			(mbox << "Update stopped because the queue could not be saved.")();
+			return;
+		}
+		const auto arc_url = fork_update::url(tag);
+		const auto arc_size = releases[0]["assets"][0]["size"].get<unsigned>();
 		btn_update.caption("Cancel");
 		btnffmpeg_state = btn_update_ffmpeg.enabled();
 		btnytdlp_state = btn_update_ytdlp.enabled();
 		btn_update_ffmpeg.enabled(false);
 		btn_update_ytdlp.enabled(false);
-		thr_updater = std::thread {[&parent, this]
+		thr_updater = std::thread {[&parent, this, arc_url, arc_size]
 		{
 			updater_working = true;
-			if(!X64 && releases[0]["assets"].size() < 2)
-			{
-				::widgets::msgbox mbox {parent, "ytdlp-interface update error"};
-				mbox.icon(nana::msgbox::icon_error);
-				(mbox << "The latest release on GitHub doesn't seem to contain a 32-bit package!")();
-				btn_update.caption("Update");
-				thr_updater.detach();
-				return;
-			}
-			if(win7 && releases[0]["assets"].size() < 4)
-			{
-				::widgets::msgbox mbox {parent, "ytdlp-interface update error"};
-				mbox.icon(nana::msgbox::icon_error);
-				(mbox << "The latest release on GitHub doesn't seem to contain a Windows 7 package!")();
-				btn_update.caption("Update");
-				thr_updater.detach();
-				return;
-			}
-			//               0    1       2        3
-			// asset order: x64, x86, x64_win7, x86_win7
-			std::map<std::string, unsigned> arc_sizes;
-			std::map<std::string, std::string> arc_urls;
-			const auto &j_assets {releases[0]["assets"]};
-			for(const auto &asset : j_assets)
-			{
-				if(asset.contains("name"))
-				{
-					const auto name {asset["name"].get<std::string>()};
-					arc_sizes[name] = asset["size"];
-					arc_urls[name] = asset["browser_download_url"];
-				}
-			}
-			std::string arc_url;
-			unsigned arc_size {0}, progval {0};
-			if(X64)
-			{
-				if(win7)
-				{
-					if(arc_sizes.contains("ytdlp-interface_win7.7z"))
-						arc_size = arc_sizes["ytdlp-interface_win7.7z"];
-					else arc_size = j_assets[2]["size"];
-					if(arc_urls.contains("ytdlp-interface_win7.7z"))
-						arc_url = arc_urls["ytdlp-interface_win7.7z"];
-					else arc_url = j_assets[2]["browser_download_url"];
-				}
-				else
-				{
-					if(arc_sizes.contains("ytdlp-interface.7z"))
-						arc_size = arc_sizes["ytdlp-interface.7z"];
-					else arc_size = j_assets[0]["size"];
-					if(arc_urls.contains("ytdlp-interface.7z"))
-						arc_url = arc_urls["ytdlp-interface.7z"];
-					else arc_url = j_assets[0]["browser_download_url"];
-				}
-			}
-			else
-			{
-				if(win7)
-				{
-					if(arc_sizes.contains("ytdlp-interface_x86_win7.7z"))
-						arc_size = arc_sizes["ytdlp-interface_x86_win7.7z"];
-					else arc_size = j_assets[3]["size"];
-					if(arc_urls.contains("ytdlp-interface_x86_win7.7z"))
-						arc_url = arc_urls["ytdlp-interface_x86_win7.7z"];
-					else arc_url = j_assets[3]["browser_download_url"];
-				}
-				else
-				{
-					if(arc_sizes.contains("ytdlp-interface_x86.7z"))
-						arc_size = arc_sizes["ytdlp-interface_x86.7z"];
-					else arc_size = j_assets[1]["size"];
-					if(arc_urls.contains("ytdlp-interface_x86.7z"))
-						arc_url = arc_urls["ytdlp-interface_x86.7z"];
-					else arc_url = j_assets[1]["browser_download_url"];
-				}
-			}
+			unsigned progval {0};
 			prog_updater.amount(arc_size);
 			prog_updater.value(0);
 			auto arc_name {arc_url.substr(arc_url.rfind('/') + 1)};
@@ -2227,6 +2139,9 @@ void GUI::updater_update_self(themed_form &parent)
 
 			if(updater_working)
 			{
+				std::error_code size_ec;
+				if(dl_error.empty() && fs::file_size(arc_path, size_ec) != arc_size)
+					dl_error = "Incomplete fork download";
 				if(dl_error.empty())
 				{
 					auto tempself {fs::temp_directory_path() / self_path.filename()};
@@ -2241,8 +2156,7 @@ void GUI::updater_update_self(themed_form &parent)
 						fs::remove(temp_7zlib, ec);
 						fs::copy_file(appdir / "7z.dll", temp_7zlib);
 						std::wstring params {L"update \"" + arc_path.wstring() + L"\" \"" + appdir.wstring() + L"\""};
-						if(conf.update_self_only)
-							params += L" self_only";
+						params += L" self_only";
 						ShellExecuteW(NULL, L"runas", tempself.wstring().data(), params.data(), NULL, SW_SHOW);
 						updater_working = false;
 						thr_updater.detach();
@@ -2563,10 +2477,14 @@ void GUI::updater_init_page(nana::window parent_for_msgbox)
 		});
 		updater_display_version_ytdlp();
 	}
-
-	if(conf.ytdlp_nightly)
-		cb_chan_nightly.check(true);
-	else cb_chan_stable.check(true);
+	if(!conf.ytdlp_update_channel)
+		cb_chan_stable.check(true);
+	else
+	{
+		if(conf.ytdlp_update_channel == 1)
+			cb_chan_nightly.check(true);
+		else cb_chan_master.check(true);
+	}
 }
 
 

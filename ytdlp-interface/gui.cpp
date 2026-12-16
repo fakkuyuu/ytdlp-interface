@@ -221,7 +221,7 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 
 	if(conf.get_releases_at_startup)
 		get_releases(*this);
-	caption(title);
+	caption(fork_title);
 	snap(conf.cbsnap);
 	make_form();
 	g_log.make_form(*this);
@@ -638,7 +638,7 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 
 		auto display_cmd {cmd};
 
-		cmd += L"--encoding UTF-8 --progress-delta .8 ";
+		cmd += L"--encoding UTF-8 --progress-delta .5 ";
 
 		std::wstringstream ss;
 		ss << hwnd;
@@ -1159,6 +1159,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 		if(has_data)
 			++loading_cached_items;
 
+
 		bottom.info_thread = std::thread([&, url, has_data]
 		{
 			queue_access::worker access;
@@ -1185,7 +1186,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 			auto favicon_url {lbq.favicon_url_from_value(url)};
 			if(!favicon_url.empty())
 			{
-				std::function<void(paint::image&)> cbfn = [url, this](paint::image &img)
+				std::function<void(paint::image &)> cbfn = [url, this](paint::image &img)
 				{
 					if(!g_exiting)
 						SendMessage(hwnd, WM_QUEUE_FAVICON, reinterpret_cast<WPARAM>(&url), reinterpret_cast<LPARAM>(&img));
@@ -2005,7 +2006,7 @@ void GUI::get_releases(nana::window parent_for_msgbox)
 	{
 		using json = nlohmann::json;
 		const std::string strtoken {conf.github_token.empty() ? "" : "Authorization: token " + conf.github_token};
-		auto jtext {util::get_inet_res("https://api.github.com/repos/ErrorFlynn/ytdlp-interface/releases", &inet_error, false, strtoken)};
+		auto jtext {util::get_inet_res("https://api.github.com/repos/fakkuyuu/ytdlp-interface/releases", &inet_error, false, strtoken)};
 		if(!jtext.empty())
 		{
 			try { releases = json::parse(jtext); }
@@ -2025,35 +2026,11 @@ void GUI::get_releases(nana::window parent_for_msgbox)
 			}
 			if(releases.is_array())
 			{
-				if(releases[0].contains("tag_name"))
-				{					
-					std::string tag_name {releases[0]["tag_name"]};
-					if(tag_name.size() < 4)
-					{
-						releases.clear();
-						tmsg_parent = parent_for_msgbox;
-						tmsg_title = "ytdlp-interface error";
-						tmsg_text = std::string {"Got an unexpected response when checking GitHub for a new version. "} +
-							"The response is valid JSON and is properly formatted, but the value of the key \"tag_name\" " +
-							"for the latest release is less that 4 characters in length: \"" + tag_name + "\"";						
-					}
-					else if(is_tag_a_new_version(tag_name) && conf.get_releases_at_startup)
-						caption(title + "   (" + tag_name + " is available)");
-				}
-				else
+				releases = fork_update::published(releases);
+				if(!releases.empty() && conf.get_releases_at_startup)
 				{
-					tmsg_parent = parent_for_msgbox;
-					tmsg_title = "ytdlp-interface error";
-					std::string str;
-					if(jtext.size() > 600)
-					{
-						jtext.erase(600);
-						str = " (showing the first 600 characters)";
-					}
-					tmsg_text = "Got an unexpected response when checking GitHub for a new version" + str + ":\n\n" + jtext +
-						"\n\nThe response is valid JSON and is formatted as an array (as expected), but the first element " +
-						"does not contain the key \"tag_name\".";
-					releases.clear();
+					const auto tag = releases[0]["tag_name"].get<std::string>();
+					if(is_tag_a_new_version(tag)) caption(fork_title + "   (" + tag + " is available)");
 				}
 			}
 			else
@@ -2153,8 +2130,10 @@ void GUI::get_latest_ytdlp(nana::window parent_for_msgbox)
 				jtext = util::get_inet_res("https://api.github.com/repos/nicolaasjan/yt-dlp/releases/latest", &inet_error, false, strtoken);
 			else
 			{
-				if(conf.ytdlp_nightly)
+				if(conf.ytdlp_update_channel == 1)
 					jtext = util::get_inet_res("https://api.github.com/repos/yt-dlp/yt-dlp-nightly-builds/releases/latest", &inet_error, false, strtoken);
+				else if(conf.ytdlp_update_channel == 2)
+					jtext = util::get_inet_res("https://api.github.com/repos/yt-dlp/yt-dlp-master-builds/releases/latest", &inet_error, false, strtoken);
 				else jtext = util::get_inet_res("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest", &inet_error, false, strtoken);
 			}
 		}
@@ -2602,6 +2581,48 @@ bool GUI::ffmpeg_location_in_conf_file()
 			return true;
 	}
 	return false;
+}
+
+
+std::string GUI::current_preset_name()
+{
+	for(const auto &el : conf_presets)
+	{
+		const auto &name {el.first};
+		if(conf.equals_preset(el.second))
+			return name;
+	}
+	return "<unsaved preset>";
+}
+
+
+void GUI::sync_widgets_with_preset()
+{
+	com_args.caption(conf.argset);
+	com_chap.option(conf.com_chap);
+	com_rate.option(conf.ratelim_unit);
+	bottoms.current().outpath = conf.outpath;
+	l_outpath.caption(conf.outpath.u8string());
+	bot_showing = true;
+	auto &bottom {bottoms.current()};
+	cbsubs.check(bottom.cbsubs = conf.cbsubs);
+	cbthumb.check(bottom.cbthumb = conf.cbthumb);
+	cbtime.check(bottom.cbtime = conf.cbtime);
+	cbkeyframes.check(bottom.cbkeyframes = conf.cbkeyframes);
+	cbmp3.check(bottom.cbmp3 = conf.cbmp3);
+	cbargs.check(bottom.cbargs = conf.cbargs);
+	bot_showing = false;
+
+	if(conf.ratelim)
+		tbrate.caption(util::format_double(conf.ratelim, 1));
+	else tbrate.caption("");
+
+	if(conf.common_dl_options)
+	{
+		bottoms.propagate_args_options(bottom);
+		bottoms.propagate_cb_options(bottom);
+		bottoms.propagate_misc_options(bottom);
+	}
 }
 
 

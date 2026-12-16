@@ -12,7 +12,7 @@ void GUI::fm_changes(nana::window parent)
 	fm.bgcolor(theme::fmbg);
 	fm.div(R"(vert margin=20 <tb> <weight=20>
 				<weight=25 <>
-					<l_history weight=164> <weight=10> <com_history weight=75> <weight=20>
+					<l_history weight=164> <weight=10> <com_history weight=150> <weight=20>
 					<cblogview weight=140> <weight=10> <btn_json weight=140><> 
 				>
 	)");
@@ -59,7 +59,8 @@ void GUI::fm_changes(nana::window parent)
 			if(!body.empty())
 			{
 				body.erase(0, body.find('-'));
-				body.erase(body.find_first_of("\r\n", body.rfind("- ")));
+				auto end = body.find_first_of("\r\n", body.rfind("- "));
+				if(end != std::string::npos) body.erase(end);
 			}
 			date.erase(date.find('T'));
 			auto title {tag_name + " (" + date + ")\n"};
