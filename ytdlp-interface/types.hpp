@@ -110,6 +110,7 @@ struct settings_t
 		output_template_bandcamp {output_template_default_bandcamp}, proxy;
 	std::string argset, cookie_options, aria_options {"-x 6"}, sub_langs, sub_format, github_token;
 	std::map<std::string, std::string> queue_added_dates;
+	std::map<std::string, std::string> completed_queue_titles;
 	std::vector<unsigned> column_order, column_widths;
 	bool start_downloads_on_add {false}, add_ad_on_focus {false};
 	bool col_channel {false}, col_uploaded {false}, col_added {false};
@@ -128,7 +129,7 @@ struct settings_t
 		zoomed {false}, get_releases_at_startup {false}, col_eta {false}, col_format {false}, col_format_note {true}, col_ext {true}, col_fsize {false},
 		json_hide_null {false}, col_site_icon {true}, col_site_text {false}, audio_multistreams {false},
 		cb_sblock_mark {false}, cb_sblock_remove {false}, cb_proxy {false}, cbsnap {true}, limit_output_buffer {true},
-		update_self_only {false}, cb_premium {true}, cbminw {false}, cb_ffplay {false}, cb_clear_done {false}, cb_show_preset {true},
+		update_self_only {false}, cb_premium {true}, cbminw {false}, cb_ffplay {false}, cb_clear_done {false}, cb_keep_done {false}, cb_show_preset {true},
 		cb_formats_fsize_bytes {false}, cb_add_on_focus {false}, cb_custom_dark_theme {false}, cb_custom_light_theme {false},
 		cb_display_custom_filenames {false}, cb_aria {false}, cb_sub_selection {false}, cb_cookies {false};
 	nana::rectangle winrect;

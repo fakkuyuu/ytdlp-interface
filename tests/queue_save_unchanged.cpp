@@ -43,7 +43,19 @@ int main(int argc, char **argv)
 	fs::remove(path);
 	assert(cache.save_data(url, metadata));
 	assert(cache.read_data(url) == metadata);
+	assert(!save_row("done", false) && save_row("done", true));
+	for(auto status : {"queued", "skip", "error", "stopped", "downloading"})
+		assert(save_row(status, false) && save_row(status, true));
+	for(bool keep : {false, true})
+		assert(startup_row(keep, false, false) == startup_action::restore);
 	assert(cache.mark_done(url));
+	for(bool keep : {false, true})
+	{
+		const auto expected = keep ? startup_action::restore_done : startup_action::omit;
+		assert(startup_row(keep, false, cache.is_done(url)) == expected);
+		assert(startup_row(keep, true, cache.is_done(url)) == expected);
+		assert(startup_row(keep, true, false) == expected);
+	}
 	auto files = cache.startup_files();
 	assert(files && files->contains(key(url) + ".json") && files->contains(key(url) + ".done"));
 	assert(!store{root / "missing"}.startup_files());

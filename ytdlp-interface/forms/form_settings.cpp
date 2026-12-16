@@ -174,6 +174,7 @@ void GUI::fm_settings(std::string requested_start_page)
 		cbsnap {gui, "Snap windows to screen edges"}, cbminw {gui, "No minimum width for the main window"},
 		cb_premium {ytdlp, "[YouTube] For 1080p, prefer the \"premium\" format with enhanced bitrate"},
 		cb_android {ytdlp, "[YouTube] Use the Android player client for video extraction"},
+		cb_keep_done {queuing, "Keep completed items in the queue after restart"},
 		cb_clear_done {queuing, "Automatically remove completed items (with \"done\" status)"},
 		cb_formats_fsize_bytes {gui, "Formats window: display file sizes with exact byte value"},
 		cb_ad_on_focus {queuing, "Add YouTube ads from copied debug info when activated"},
@@ -473,12 +474,13 @@ void GUI::fm_settings(std::string requested_start_page)
 	});
 
 	queuing.div(R"(vert		
-		<weight=25 <l_maxdl weight=196> <weight=10> <sb_maxdl weight=40> <> <cb_lengthyproc weight=290>> <weight=20>
-		<weight=25 <l_maxinfo weight=453> <weight=10> <sb_maxinfo weight=40>> <weight=20>
-		<weight=25 <cb_autostart weight=508>> <weight=20>
-		<weight=25 <cb_common weight=408>> <weight=20>
-		<weight=25 <cb_queue_autostart>> <weight=20>
-		<weight=25 <cb_clear_done>> <weight=20>
+		<weight=25 <l_maxdl weight=196> <weight=10> <sb_maxdl weight=40> <> <cb_lengthyproc weight=290>> <weight=12>
+		<weight=25 <l_maxinfo weight=453> <weight=10> <sb_maxinfo weight=40>> <weight=12>
+		<weight=25 <cb_autostart weight=508>> <weight=12>
+		<weight=25 <cb_common weight=408>> <weight=12>
+		<weight=25 <cb_queue_autostart>> <weight=12>
+		<weight=25 <cb_clear_done>> <weight=12>
+		<weight=25 <cb_keep_done>> <weight=12>
 		<weight=25 <cb_add_on_focus>> <weight=12>
 		<weight=25 <cb_ad_on_focus>> <weight=12>
 		<weight=25 <cb_display_custom_filenames>>
@@ -496,6 +498,10 @@ void GUI::fm_settings(std::string requested_start_page)
 	queuing["cb_common"] << cb_common;
 	queuing["cb_queue_autostart"] << cb_queue_autostart;
 	queuing["cb_clear_done"] << cb_clear_done;
+	queuing["cb_keep_done"] << cb_keep_done;
+	cb_keep_done.tooltip("Restore completed items as done without downloading them again.");
+	cb_keep_done.events().checked([&] { if(cb_keep_done.checked()) cb_clear_done.check(false); });
+	cb_clear_done.events().checked([&] { if(cb_clear_done.checked()) cb_keep_done.check(false); });
 	queuing["cb_add_on_focus"] << cb_add_on_focus;
 	queuing["cb_ad_on_focus"] << cb_ad_on_focus;
 	cb_ad_on_focus.check(conf.add_ad_on_focus);
@@ -810,6 +816,7 @@ void GUI::fm_settings(std::string requested_start_page)
 	update_preset_widgets = [&]
 	{
 		cb_clear_done.check(conf.cb_clear_done);
+		cb_keep_done.check(conf.cb_keep_done);
 		cb_add_on_focus.check(conf.cb_add_on_focus);
 		cb_display_custom_filenames.check(conf.cb_display_custom_filenames);
 
@@ -1045,6 +1052,7 @@ void GUI::fm_settings(std::string requested_start_page)
 		conf.update_self_only = cb_selfonly.checked();
 		conf.cb_premium = cb_premium.checked();
 		conf.cb_clear_done = cb_clear_done.checked();
+		conf.cb_keep_done = cb_keep_done.checked();
 		conf.cb_formats_fsize_bytes = cb_formats_fsize_bytes.checked();
 		conf.cb_add_on_focus = cb_add_on_focus.checked();
 		conf.add_ad_on_focus = cb_ad_on_focus.checked();
@@ -1314,14 +1322,12 @@ void GUI::fm_settings(std::string requested_start_page)
 		if(thr_ver_ffmpeg.joinable())
 			thr_ver_ffmpeg.detach();
 
-		conf.unfinished_queue_items.clear();
 		lbq.auto_draw(false);
 		for(size_t cat {0}; cat < lbq.size_categ(); cat++)
 		{
 			auto icat {lbq.at(cat)};
 			if(icat.size())
 			{
-				auto &qitems {conf.unfinished_queue_items.emplace_back(icat.text(), std::vector<std::string>{}).second};
 				for(auto item : icat)
 				{
 					const auto &bottom {bottoms.at(item.value<lbqval_t>().url)};
@@ -1348,16 +1354,12 @@ void GUI::fm_settings(std::string requested_start_page)
 							item.text(2, media_title);
 						}
 					}
-
-					const auto text {item.text(3)};
-					if(text != "done")
-						qitems.push_back(nana::to_utf8(item.value<lbqval_t>().url));
 				}
 			}
 		}
 		lbq.auto_draw(true);
 
-		if(!fn_write_conf() && errno)
+		if(!queue_save() && errno)
 		{
 			std::string error {std::strerror(errno)};
 			widgets::msgbox mbox {fm, "ytdlp-interface - error writing settings file"};
@@ -1466,7 +1468,7 @@ formats, which it judges according to certain parameters. For example, the main 
 The four settings pictured above allow you to change what yt-dlp considers "the best" in each of those categories, at the same time reordering how the categories are prioritised. For example, if you
 select "1080" for the preferred resolution, then yt-dlp will consider 1080p to be the best resolution, instead of the highest available. With the preferences configured like in the above picture, yt-dlp will first identify all the video formats with 1080p resolution, then out of those, all with .mp4 extension, and out of those, all with the highest framerate, and so on until one format is chosen.
 
-Of course, this is all optional – you can select "none" for each of these settings to let yt-dlp use its default priorities. Also, the program only uses these settings when you don't request a specific format
+Of course, this is all optional Â– you can select "none" for each of these settings to let yt-dlp use its default priorities. Also, the program only uses these settings when you don't request a specific format
 (like <bold color=0x>-f 303+251</>, or <bold color=0x>-f ba</>).
 
 The program lets you manually select formats from a list, but it should be clear that you don't have to

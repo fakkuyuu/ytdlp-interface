@@ -346,7 +346,7 @@ private:
 	bool is_tag_a_new_version(const std::string &tag_name) { return fork_update::revision_of(tag_name) > fork_update::revision; }
 	void show_queue(bool freeze_redraw = true);
 	void show_output();
-	void add_url(std::wstring url, bool refresh = false, bool saveq = true, const size_t cat = 0, bool restoring = false, nlohmann::json *batch = nullptr, std::optional<bool> cached = {});
+	void add_url(std::wstring url, bool refresh = false, bool saveq = true, const size_t cat = 0, bool restoring = false, nlohmann::json *batch = nullptr, std::optional<bool> cached = {}, bool completed = false);
 	void taskbar_overall_progress();
 	void on_btn_dl(std::wstring url);
 	void queue_remove_item(std::wstring url, bool save = true);

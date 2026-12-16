@@ -1104,7 +1104,7 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 }
 
 
-void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, bool restoring, nlohmann::json *batch, std::optional<bool> cached)
+void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, bool restoring, nlohmann::json *batch, std::optional<bool> cached, bool completed)
 {
 	using namespace nana;
 
@@ -1128,6 +1128,13 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 			const auto date = conf.queue_added_dates.find(key);
 			const std::string added = date == conf.queue_added_dates.end() ? "---" : date->second;
 			lbq.item_from_value(url).text(11, added);
+			if(completed)
+			{
+				// Establish the status before auto-start can run, even without cached metadata.
+				const auto it = conf.completed_queue_titles.find(key);
+				const auto &title = it == conf.completed_queue_titles.end() || it->second.empty() ? key : it->second;
+				lbq.set_line_text(url, {"---", title, "done", " ", "---", "---", "---", "---", "---", "---"}, false);
+			}
 			if(!restoring && !queue_store().reset(to_utf8(url)))
 				queue_write_failed = true;
 			if(!restoring)
@@ -1160,7 +1167,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 			++loading_cached_items;
 
 
-		bottom.info_thread = std::thread([&, url, has_data]
+		bottom.info_thread = std::thread([&, url, has_data, completed]
 		{
 			queue_access::worker access;
 			total_info_threads++;
@@ -1229,6 +1236,12 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 						if(status != "skip" && status != "error" && !status.starts_with("stopped"))
 							status = "queued";
 						auto eta {columns.value("eta", std::string {"---"})};
+						if(completed)
+						{
+							// Preserve the current status, including a manual restart during cache loading.
+							status.clear();
+							eta.clear();
+						}
 						auto format {columns.value("format", std::string {"---"})};
 						auto format_note {columns.value("format_note", std::string {"---"})};
 						auto ext {columns.value("ext", std::string {"---"})};
@@ -1248,7 +1261,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 				}
 				--loading_cached_items;
 			}
-			if(!restored && bottoms.contains(url))
+			if(!restored && !completed && bottoms.contains(url))
 			{
 				if(total_info_threads > active_info_threads)
 					lbq.set_item_bg(url, ::widgets::theme::list_check_highlight_bg);

@@ -1457,7 +1457,10 @@ void GUI::init_qitems()
 		for(const auto &url : urls)
 		{
 			const auto key = queue_storage::key(url);
-			if((!files || files->contains(key + ".done")) && store.is_done(url))
+			const bool marked_done = (!files || files->contains(key + ".done")) && store.is_done(url);
+			const auto action = queue_storage::startup_row(conf.cb_keep_done,
+				conf.completed_queue_titles.contains(url), marked_done);
+			if(action == queue_storage::startup_action::omit)
 			{
 				found_completed = true;
 				continue;
@@ -1479,7 +1482,8 @@ void GUI::init_qitems()
 				category.inline_factory(1, nana::pat::make_factory<inline_widget>());
 				cat = category.position();
 			}
-			add_url(nana::to_wstring(url), false, false, cat, true, nullptr, cached);
+			add_url(nana::to_wstring(url), false, false, cat, true, nullptr, cached,
+				action == queue_storage::startup_action::restore_done);
 		}
 	}
 	if(migrated)
@@ -1524,6 +1528,7 @@ bool GUI::queue_save()
 		conf.column_widths.push_back(MulDiv(lbq.column_at(i).width(), 96, nana::API::screen_dpi(true)));
 	}
 	conf.queue_added_dates.clear();
+	conf.completed_queue_titles.clear();
 	conf.unfinished_queue_items.clear();
 
 	for(size_t cat {0}; cat < lbq.size_categ(); cat++)
@@ -1533,9 +1538,10 @@ bool GUI::queue_save()
 		for(auto item : icat)
 		{
 			const auto status {item.text(3)};
-			if(status != "done")
+			if(queue_storage::save_row(status, conf.cb_keep_done))
 			{
 				auto url = nana::to_utf8(item.value<lbqval_t>().url);
+				if(status == "done") conf.completed_queue_titles[url] = item.text(2);
 				auto date = item.text(11);
 				if(!date.empty() && date != "---") conf.queue_added_dates[url] = date;
 				urls.push_back(std::move(url));
@@ -1585,7 +1591,7 @@ bool GUI::queue_save_data()
 		for(auto item : lbq.at(cat))
 		{
 			const auto status {item.text(3)};
-			if(status == "done")
+			if(!queue_storage::save_row(status, conf.cb_keep_done))
 				continue;
 			auto &bottom {bottoms.at(item.value<lbqval_t>())};
 			if(bottom.queue_info_ready && !bottom.started && !bottom.dl_thread.joinable())

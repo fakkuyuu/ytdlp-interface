@@ -28,6 +28,20 @@ namespace queue_storage
 	namespace fs = std::filesystem;
 	using nlohmann::json;
 
+	inline bool save_row(std::string_view status, bool keep_done)
+	{
+		return status != "done" || keep_done;
+	}
+
+	enum class startup_action { restore, restore_done, omit };
+
+	// A crash can leave only the completion marker. A missing cache can leave only the index.
+	inline startup_action startup_row(bool keep_done, bool saved_done, bool marked_done)
+	{
+		if(!saved_done && !marked_done) return startup_action::restore;
+		return keep_done ? startup_action::restore_done : startup_action::omit;
+	}
+
 	inline std::mutex error_mutex;
 	inline std::string first_error;
 

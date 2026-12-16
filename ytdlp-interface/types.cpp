@@ -427,6 +427,7 @@ void settings_t::to_jpreset(nlohmann::json &j) const
 	j["argset"] = argset;
 	j["cb_premium"] = cb_premium;
 	j["cb_clear_done"] = cb_clear_done;
+	j["cb_keep_done"] = cb_keep_done;
 	j["cb_add_on_focus"] = cb_add_on_focus;
 	j["com_chap"] = com_chap;
 	j["com_cookies"] = com_cookies;
@@ -491,6 +492,8 @@ void settings_t::from_jpreset(const nlohmann::json &j)
 	argset = j["argset"];
 	cb_premium = j["cb_premium"];
 	cb_clear_done = j["cb_clear_done"];
+	cb_keep_done = j.value("cb_keep_done", false);
+	if(cb_keep_done) cb_clear_done = false;
 	cb_add_on_focus = j["cb_add_on_focus"];
 	com_chap = j["com_chap"];
 	com_cookies = j["com_cookies"];
@@ -562,6 +565,7 @@ void settings_t::from_preset(const settings_t &p)
 	argset = p.argset;
 	cb_premium = p.cb_premium;
 	cb_clear_done = p.cb_clear_done;
+	cb_keep_done = p.cb_keep_done;
 	cb_add_on_focus = p.cb_add_on_focus;
 	com_chap = p.com_chap;
 	com_cookies = p.com_cookies;
@@ -620,6 +624,7 @@ bool settings_t::equals_preset(const settings_t &p)
 		argset == p.argset &&
 		cb_premium == p.cb_premium &&
 		cb_clear_done == p.cb_clear_done &&
+		cb_keep_done == p.cb_keep_done &&
 		cb_add_on_focus == p.cb_add_on_focus &&
 		com_chap == p.com_chap &&
 		com_cookies == p.com_cookies &&
@@ -716,6 +721,7 @@ void settings_t::to_json(nlohmann::json &j) const
 		j["outpaths"].push_back(to_utf8(path));
 	j["get_releases_at_startup"] = get_releases_at_startup;
 	j["queue_added_dates"] = queue_added_dates;
+	j["completed_queue_titles"] = completed_queue_titles;
 	j["queue_columns"]["order"] = column_order;
 	j["queue_columns"]["widths"] = column_widths;
 	j["queue_columns"]["channel"] = col_channel;
@@ -746,6 +752,7 @@ void settings_t::to_json(nlohmann::json &j) const
 	j["cb_ffplay"] = cb_ffplay;
 	j["ffmpeg_path"] = ffmpeg_path;
 	j["cb_clear_done"] = cb_clear_done;
+	j["cb_keep_done"] = cb_keep_done;
 	j["cb_formats_fsize_bytes"] = cb_formats_fsize_bytes;
 	j["cb_add_on_focus"] = cb_add_on_focus;
 	j["max_data_threads"] = max_data_threads;
@@ -887,6 +894,10 @@ void settings_t::from_json(const nlohmann::json &j)
 			dpi = j["window"]["dpi"];
 		else dpi = nana::api::screen_dpi(true);
 	}
+	completed_queue_titles.clear();
+	if(j.contains("completed_queue_titles") && j["completed_queue_titles"].is_object())
+		for(auto &[url, title] : j["completed_queue_titles"].items())
+			if(title.is_string()) completed_queue_titles[url] = title.get<std::string>();
 	if(j.contains("queue_added_dates") && j["queue_added_dates"].is_object())
 		for(auto &[url, date] : j["queue_added_dates"].items())
 			if(date.is_string()) queue_added_dates[url] = date.get<std::string>();
@@ -977,6 +988,8 @@ void settings_t::from_json(const nlohmann::json &j)
 		cb_formats_fsize_bytes = j["cb_formats_fsize_bytes"];
 		cb_add_on_focus = j["cb_add_on_focus"];
 	}
+	cb_keep_done = j.value("cb_keep_done", false);
+	if(cb_keep_done) cb_clear_done = false;
 	if(j.contains("theme")) // v2.13
 	{
 		cb_custom_dark_theme = j["cb_custom_dark_theme"];
