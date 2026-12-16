@@ -1,0 +1,29 @@
+name: Sync upstream
+on:
+  schedule:
+    - cron: '17 21 * * *' # 06:17 JST
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sync-upstream.yml'
+      - '.github/scripts/sync.sh'
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: fork-maintenance
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.repository == 'fakkuyuu/ytdlp-interface' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Track upstream main and test new stable releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/sync.sh

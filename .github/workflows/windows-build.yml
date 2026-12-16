@@ -1,0 +1,78 @@
+name: Build Windows x64
+on:
+  push:
+    branches: [integration]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'fakkuyuu/ytdlp-interface' && github.ref == 'refs/heads/integration'
+    timeout-minutes: 45
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Stamp the fork revision in the Windows executable
+        shell: pwsh
+        run: python .github/scripts/version.py --stamp
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build bundled libraries and application
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          7z x -y "ytdlp-interface dependencies.7z"
+          $jpeg = "libjpeg-turbo-3.1.2/out/build/x64-Release"
+          cmake -S libjpeg-turbo-3.1.2 -B $jpeg -G "Visual Studio 17 2022" -A x64 -DWITH_CRT_DLL=OFF -DWITH_SIMD=OFF -DENABLE_SHARED=OFF
+          cmake --build $jpeg --config Release --target turbojpeg-static --parallel 4
+          Copy-Item "$jpeg/Release/turbojpeg-static.lib" $jpeg
+          foreach ($sln in @("bit7z/bit7z.sln", "libpng/libpng.sln", "nana/build/vc2022/nana.sln", "ytdlp-interface/ytdlp-interface.sln")) {
+            msbuild $sln /m:4 /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
+          }
+      - name: Verify fork release filtering and revision ordering
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 tests\fork_update.cpp /Fe:fork-update-test.exe && fork-update-test.exe"
+      - name: Verify queue column sorting on Windows
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 tests\queue_columns.cpp /Fe:queue-columns-test.exe && queue-columns-test.exe"
+      - name: Verify rendered Status cell colors on Windows
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 /MT /DNOMINMAX /I nana\include tests\queue_status_render.cpp /Fe:queue-status-test.exe /link /LIBPATH:nana\build\bin /LIBPATH:libpng\x64\Release /LIBPATH:libjpeg-turbo-3.1.2\out\build\x64-Release nana_v143_Release_x64.lib libpng.lib turbojpeg-static.lib user32.lib gdi32.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib winspool.lib dwmapi.lib powrprof.lib && queue-status-test.exe"
+      - name: Verify unchanged saves and cache repair on Windows
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 tests\queue_save_unchanged.cpp /Fe:queue-save-test.exe && queue-save-test.exe queue-save-test-data"
+      - name: Package only the tested executable
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $exe = @(Get-ChildItem ytdlp-interface -Recurse -Filter ytdlp-interface.exe | Where-Object { $_.Directory.Name -eq 'Release' })
+          if ($exe.Count -ne 1) { throw 'Expected exactly one release executable' }
+          $tag = python .github/scripts/version.py
+          if ($exe[0].VersionInfo.FileVersion -notlike "*fakkuyuu fork $($tag.Split('-')[1])*") { throw 'Missing fork version' }
+          New-Item -Type Directory dist
+          Copy-Item $exe[0].FullName dist/ytdlp-interface.exe
+          Set-Location dist
+          7z a -t7z ytdlp-interface.7z ytdlp-interface.exe
+          7z t ytdlp-interface.7z
+          "Candidate $tag, commit $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
+          "Approve after testing via Publish approved build using run ID $env:GITHUB_RUN_ID." >> $env:GITHUB_STEP_SUMMARY
+          (Get-FileHash ytdlp-interface.exe).Hash >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ytdlp-interface-windows-x64
+          path: dist/ytdlp-interface.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fork-update-archive
+          path: dist/ytdlp-interface.7z
+          if-no-files-found: error

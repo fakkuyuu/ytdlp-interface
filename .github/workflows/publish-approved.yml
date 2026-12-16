@@ -1,0 +1,59 @@
+name: Publish approved build
+run-name: Approve Windows build ${{ inputs.run_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Tested Build Windows x64 run ID to publish publicly'
+        required: true
+        type: string
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: fork-maintenance
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'fakkuyuu/ytdlp-interface' && github.ref == 'refs/heads/main' && github.actor == 'fakkuyuu' && github.triggering_actor == 'fakkuyuu'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify the approved run and commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: bash .github/scripts/approve.sh
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+          name: fork-update-archive
+          path: out/archive
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+          name: ytdlp-interface-windows-x64
+          path: out/tested
+      - name: Confirm identical executable and publish the approved archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.check.outputs.sha }}
+          TAG: ${{ steps.check.outputs.tag }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          arc=out/archive/ytdlp-interface.7z
+          test -s "$arc"
+          test -s out/tested/ytdlp-interface.exe
+          test "$(7z l -ba -slt "$arc" | grep '^Path = ')" = 'Path = ytdlp-interface.exe'
+          7z x -so "$arc" ytdlp-interface.exe | cmp - out/tested/ytdlp-interface.exe
+          sum=$(sha256sum out/tested/ytdlp-interface.exe | cut -d' ' -f1)
+          printf -- '- Windows x64 executable only. Keep your existing 7z.dll and settings.\n- Commit %s\n- Tested build https://github.com/%s/actions/runs/%s\n- EXE SHA256 %s\n' "$SHA" "$GITHUB_REPOSITORY" "$RUN_ID" "$sum" > out/notes
+          git push --atomic origin "$SHA:refs/heads/custom" "$SHA:refs/tags/$TAG"
+          gh release create "$TAG" "$arc" --verify-tag --title "ytdlp-interface $TAG (fakkuyuu fork)" --notes-file out/notes
