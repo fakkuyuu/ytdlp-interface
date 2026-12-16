@@ -111,7 +111,7 @@ struct settings_t
 	std::string argset, cookie_options, aria_options {"-x 6"}, sub_langs, sub_format, github_token;
 	std::map<std::string, std::string> queue_added_dates;
 	std::vector<unsigned> column_order, column_widths;
-	bool start_downloads_on_add {false};
+	bool start_downloads_on_add {false}, add_ad_on_focus {false};
 	bool col_channel {false}, col_uploaded {false}, col_added {false};
 	std::vector<std::string> argsets;
 	std::vector<std::pair<std::string, std::vector<std::string>>> unfinished_queue_items;

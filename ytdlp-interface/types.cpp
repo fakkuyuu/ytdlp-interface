@@ -636,6 +636,7 @@ bool settings_t::equals_preset(const settings_t &p)
 void settings_t::to_json(nlohmann::json &j) const
 {
 	j["start_downloads_on_add"] = start_downloads_on_add;
+	j["add_ad_on_focus"] = add_ad_on_focus;
 	using nana::to_utf8;
 
 	j["queue_appearance"] = queue_colors;
@@ -776,6 +777,7 @@ void settings_t::to_json(nlohmann::json &j) const
 void settings_t::from_json(const nlohmann::json &j)
 {
 	start_downloads_on_add = j.value("start_downloads_on_add", false);
+	add_ad_on_focus = j.value("add_ad_on_focus", false);
 	using nana::to_wstring;
 
 	if(j.contains("queue_appearance")) j.at("queue_appearance").get_to(queue_colors);

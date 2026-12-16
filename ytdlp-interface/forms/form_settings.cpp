@@ -176,6 +176,7 @@ void GUI::fm_settings(std::string requested_start_page)
 		cb_android {ytdlp, "[YouTube] Use the Android player client for video extraction"},
 		cb_clear_done {queuing, "Automatically remove completed items (with \"done\" status)"},
 		cb_formats_fsize_bytes {gui, "Formats window: display file sizes with exact byte value"},
+		cb_ad_on_focus {queuing, "Add YouTube ads from copied debug info when activated"},
 		cb_add_on_focus {queuing, "When the main window is activated, automatically add the URL from clipboard"},
 		cb_display_custom_filenames {queuing, "Display any custom file names in the \"Media title\" column"},
 		cb_aria {ytdlp, "Tell yt-dlp to download with aria2c  (--downloader aria2c)"}, cb_cookies {ytdlp, "Load cookies from file:"};
@@ -478,7 +479,8 @@ void GUI::fm_settings(std::string requested_start_page)
 		<weight=25 <cb_common weight=408>> <weight=20>
 		<weight=25 <cb_queue_autostart>> <weight=20>
 		<weight=25 <cb_clear_done>> <weight=20>
-		<weight=25 <cb_add_on_focus>> <weight=20>
+		<weight=25 <cb_add_on_focus>> <weight=12>
+		<weight=25 <cb_ad_on_focus>> <weight=12>
 		<weight=25 <cb_display_custom_filenames>>
 	)");
 
@@ -495,6 +497,10 @@ void GUI::fm_settings(std::string requested_start_page)
 	queuing["cb_queue_autostart"] << cb_queue_autostart;
 	queuing["cb_clear_done"] << cb_clear_done;
 	queuing["cb_add_on_focus"] << cb_add_on_focus;
+	queuing["cb_ad_on_focus"] << cb_ad_on_focus;
+	cb_ad_on_focus.check(conf.add_ad_on_focus);
+	cb_ad_on_focus.tooltip("Copy debug info while a YouTube ad plays, then return to this window.\n"
+		"Only the ad video URL is added. Start downloads on add also applies.");
 	queuing["cb_display_custom_filenames"] << cb_display_custom_filenames;
 
 	gui.div(R"(vert		
@@ -1041,6 +1047,7 @@ void GUI::fm_settings(std::string requested_start_page)
 		conf.cb_clear_done = cb_clear_done.checked();
 		conf.cb_formats_fsize_bytes = cb_formats_fsize_bytes.checked();
 		conf.cb_add_on_focus = cb_add_on_focus.checked();
+		conf.add_ad_on_focus = cb_ad_on_focus.checked();
 		conf.cb_display_custom_filenames = cb_display_custom_filenames.checked();
 		conf.cb_aria = cb_aria.checked();
 		conf.cb_cookies = cb_cookies.checked();

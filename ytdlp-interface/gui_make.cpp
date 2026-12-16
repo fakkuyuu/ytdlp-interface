@@ -1,4 +1,5 @@
 #include "gui.hpp"
+#include "youtube_ad.hpp"
 #include <nana/gui/filebox.hpp>
 #include <TlHelp32.h>
 
@@ -183,6 +184,14 @@ void GUI::make_form()
 	l_url.events().mouse_enter([this]
 	{
 		auto text {util::get_clipboard_text()};
+		const auto ad = youtube_ad::prepare(text);
+		if(ad != youtube_ad::result::plain)
+		{
+			if(ad == youtube_ad::result::found)
+				l_url.caption(std::wstring{L"YouTube ad - "} + text);
+			else l_url.caption(youtube_ad::message(ad));
+			return;
+		}
 		if(text.find(LR"(youtube.com/watch?v=)") != -1)
 		{
 			auto pos {text.find(L"&list=")};
@@ -233,7 +242,15 @@ void GUI::make_form()
 	{
 
 		const auto url_chars {L"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-._~:/?#[]@!$&'()*+,;%="};
+		const auto sequence = GetClipboardSequenceNumber();
 		auto text {util::get_clipboard_text()};
+		const auto ad = youtube_ad::prepare(text);
+		if(ad == youtube_ad::result::found) last_ad_clipboard = sequence;
+		else if(ad != youtube_ad::result::plain)
+		{
+			l_url.caption(youtube_ad::message(ad));
+			return;
+		}
 		if(text.find('\n') != -1)
 		{
 			auto batch = nlohmann::json::array();
@@ -1345,9 +1362,20 @@ void GUI::make_message_handlers()
 
 	msg.make_before(WM_SETFOCUS, [&](UINT, WPARAM, LPARAM lparam, LRESULT *)
 	{
-		if(queue_loaded && conf.cb_add_on_focus)
+		if(queue_loaded && (conf.cb_add_on_focus || conf.add_ad_on_focus))
 		{
+			const auto sequence = GetClipboardSequenceNumber();
 			auto text {util::get_clipboard_text()};
+			if(text.starts_with(L"http://") || text.starts_with(L"https://"))
+			{
+				if(!conf.cb_add_on_focus) return false;
+			}
+			else
+			{
+				if(!conf.add_ad_on_focus || !sequence || sequence == last_ad_clipboard ||
+					youtube_ad::prepare(text) != youtube_ad::result::found) return false;
+				last_ad_clipboard = sequence;
+			}
 			if((text.starts_with(L"http://") || text.starts_with(L"https://")) && text.find('\n') == -1)
 			{
 				if(text.starts_with(LR"(https://www.youtube.com/watch?v=)"))
