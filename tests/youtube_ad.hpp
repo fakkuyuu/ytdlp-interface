@@ -19,6 +19,8 @@ inline void test_youtube_ad()
 			L"\" : \"Ad-01_abC23\",\r\n \"name\":\"日本🛒\", \"s\":\"https://example.org/?secret\" }", result::found);
 	check(LR"({"addocid":"Ad-01_abC23","addebug_videoId":"Ad-01_abC23"})", result::found);
 	check(LR"({"addocid":"","addebug_videoId":"Ad-01_abC23"})", result::found);
+	check(LR"({"addocid":"empty_video","addebug_videoId":"empty_video","docid":"Main_012345"})", result::missing);
+	check(LR"({"addocid":"empty_video","addebug_videoId":"Ad-01_abC23"})", result::found);
 	check(LR"({"docid":"Main_012345","videoId":"Main_012345","url":"https://example.org"})", result::missing);
 	check(LR"({"addocid":"Ad-01_abC23","ad_docid":"Main_012345"})", result::ambiguous);
 	check(LR"({"addocid":"Ad-01_abC23","addocid":"Main_012345"})", result::ambiguous);

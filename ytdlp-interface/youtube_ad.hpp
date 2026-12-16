@@ -61,7 +61,8 @@ namespace youtube_ad
 					ad_field = false;
 					if(event != event_t::value || !value.is_string()) throw result::invalid;
 					const auto &candidate = value.get_ref<const std::string &>();
-					if(candidate.empty()) return true;
+					// YouTube can report "empty_video", which also passes the 11-character test.
+					if(candidate.empty() || candidate == "empty_video") return true;
 					if(candidate.size() != 11 || candidate.find_first_not_of(
 						"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != candidate.npos)
 						throw result::invalid;
