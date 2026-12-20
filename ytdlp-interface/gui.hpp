@@ -1,6 +1,7 @@
 #pragma once
 
 #include <thread>
+#include <unordered_map>
 #include <sstream>
 #include <algorithm>
 #include <unordered_set>
@@ -14,7 +15,7 @@
 #include "types.hpp"
 #include "msgbox.hpp"
 #include "util.hpp"
-#include "queue_history.hpp"
+#include "queue_startup.hpp"
 #include "fork_update.hpp"
 
 #undef min
@@ -97,6 +98,7 @@ private:
 	public:
 		gui_bottom(GUI &gui);
 
+		bool startup_missing_info {false};
 		bool is_ytlink {false}, use_strfmt {false}, received_procmsg {false}, info_thread_active {false}, is_gen_playlist {false},
 			is_ytplaylist {false}, is_ytchan {false}, is_bcplaylist {false}, is_bclink {false}, is_bcchan {false}, is_yttab {false},
 			is_scplaylist {false}, cbtime {false}, cbthumb {false}, cbsubs {false}, cbkeyframes {false}, cbmp3 {false}, cbargs {false};
@@ -233,6 +235,12 @@ private:
 	widgets::Button btn_qact {queue_panel, "Queue actions", true}, btn_settings {queue_panel, "Settings", true};
 	std::wstring qurl;
 	widgets::path_label l_url {queue_panel, &qurl};
+	struct icon_updates
+	{
+		std::mutex mutex;
+		std::unordered_map<std::wstring, nana::paint::image *> ready;
+	};
+	std::shared_ptr<icon_updates> icons {std::make_shared<icon_updates>()};
 	std::unordered_map<std::string, favicon_t> favicons;
 	widgets::Clickable_Text l_preset {*this};
 
@@ -309,7 +317,8 @@ private:
 	bool history_dirty {true};
 	std::array<std::vector<std::pair<std::string, std::string>>, 2> history_titles;
 	std::array<bool, 2> history_erases {};
-	void refresh_history_controls();
+	void refresh_history_controls() { apply_history_preview(removal_history().preview()); }
+	void apply_history_preview(queue_storage::history::preview_type preview);
 	void show_history_preview(size_t side);
 	void record_additions(const nlohmann::json &entries);
 	nlohmann::json snapshot_queue_entries(const std::unordered_set<std::wstring> &urls);
@@ -396,7 +405,18 @@ private:
 	gui_bottoms &botref() { return bottoms; }
 	unsigned res_options_size() { return com_res_options.size(); }
 
+private:
+	queue_storage::startup_reader startup;
+	size_t startup_category {0}, startup_previous {SIZE_MAX}, startup_total {0};
+	bool startup_started {false};
+	std::deque<std::wstring> startup_missing, startup_arguments;
 	void init_qitems();
+	void start_missing_items();
+	void append_startup_row(queue_storage::startup_reader::row row);
+	bool restore_cached_item(gui_bottom &bottom, nlohmann::json j, bool completed, nana::listbox::item_proxy *target = nullptr);
+	void request_favicon(const std::wstring &url);
+	void flush_favicons();
+public:
 
 
 	std::string argset_without_label(const std::string &text)

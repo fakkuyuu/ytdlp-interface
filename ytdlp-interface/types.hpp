@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <atomic>
 #include <unordered_set>
 #include <nana/gui.hpp>
 #include <iostream>
@@ -28,7 +29,6 @@
 #define WM_PROGEX_CAPTION (WM_APP + 0x0011)
 #define WM_OUTBOX_APPEND (WM_APP + 0x0012)
 #define WM_PROGEX_VALUE (WM_APP + 0x0013)
-#define WM_QUEUE_FAVICON (WM_APP + 0x0014)
 
 using qline_t = std::array<std::string, 11>;
 
@@ -69,14 +69,14 @@ struct favicon_t
 
 	favicon_t() = default;
 	~favicon_t();
-	void add(std::string favicon_url, callback fn);
+	void add(std::string favicon_url, callback fn, std::wstring page = {});
 	operator const image &() const { return img; }
 
 private:
 	image img;
 	std::thread thr;
 	std::mutex mtx;
-	bool working {false};
+	std::atomic_bool working {false};
 	std::vector<callback> callbacks;
 };
 

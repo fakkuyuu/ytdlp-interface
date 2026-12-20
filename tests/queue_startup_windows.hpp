@@ -1,0 +1,92 @@
+#pragma once
+#ifdef _WIN32
+#include "queue_startup.hpp"
+#pragma comment(lib, "user32.lib")
+
+// Run a disposable copy of the built GUI on the Windows CI runner. All URLs
+// are synthetic, cached and offline. No yt-dlp, browser or real settings.
+inline void test_startup_windows(const std::filesystem::path &root)
+{
+	using namespace queue_storage;
+	if(!GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0)) return;
+	fs::create_directories(root);
+	const auto app = fs::absolute(root / "queue-smoke.exe");
+	for(auto &f : fs::recursive_directory_iterator("ytdlp-interface"))
+		if(f.path().filename() == "ytdlp-interface.exe" && f.path().parent_path().filename() == "Release")
+			fs::copy_file(f.path(), app, fs::copy_options::overwrite_existing);
+	assert(fs::exists(app));
+	const auto settings = root / "ytdlp-interface.json";
+	const store cache {root / "unfinished_qitems"};
+	auto urls = json::array();
+	for(int n = 0; n < 130; ++n)
+	{
+		const auto url = "https://localhost/media/" + std::to_string(n);
+		urls.push_back(url);
+		const auto title = "Test " + std::to_string(n);
+		assert(cache.save_data(url, {
+			{"columns", {{"website", "localhost"}, {"status", n == 12 ? "skip" : "queued"}, {"title", title}}},
+			{"media_title", title}, {"vidinfo", {{"id", n}, {"description", std::string(131072, 'x')}}}
+		}));
+	}
+	// Removing this extra marker triggers a settings save at the end of restoration.
+	const std::string sentinel = "https://localhost/completed";
+	assert(cache.mark_done(sentinel));
+	auto input = urls;
+	input.push_back(sentinel);
+	const json cfg = {{"ytdlp_path",""}, {"outpath","."}, {"fmt1",""}, {"fmt2",""}, {"ratelim",0},
+		{"ratelim_unit",0}, {"output_template","%(title)s.%(ext)s"}, {"max_concurrent_downloads",1},
+		{"cb_lengthyproc",false}, {"max_proc_dur",1000}, {"common_dl_options",true},
+		{"cb_autostart",false}, {"cb_queue_autostart",false}, {"unfinished_queue_items",input}};
+	for(bool early : {true, false})
+	{
+		assert(write_json(settings, cfg));
+		STARTUPINFOW si {};
+		si.cb = sizeof(si);
+		PROCESS_INFORMATION pi {};
+		const auto begin = GetTickCount64();
+		assert(CreateProcessW(app.c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr, app.parent_path().c_str(), &si, &pi));
+		CloseHandle(pi.hThread);
+		struct window_info { DWORD pid; HWND hwnd; } window {pi.dwProcessId, nullptr};
+		ULONGLONG slowest = 0;
+		unsigned probes = 0;
+		bool complete = false;
+		while(GetTickCount64() - begin < 30000 && WaitForSingleObject(pi.hProcess, 10) == WAIT_TIMEOUT)
+		{
+			if(!window.hwnd)
+				EnumWindows([](HWND w, LPARAM param) -> BOOL {
+					auto &info = *reinterpret_cast<window_info *>(param);
+					DWORD pid = 0;
+					GetWindowThreadProcessId(w, &pid);
+					if(pid != info.pid) return TRUE;
+					wchar_t name[256] {};
+					GetWindowTextW(w, name, 256);
+					if(!std::wstring_view(name).starts_with(L"ytdlp-interface v")) return TRUE;
+					info.hwnd = w;
+					return FALSE;
+				}, reinterpret_cast<LPARAM>(&window));
+			if(!window.hwnd) continue;
+			const auto before = GetTickCount64();
+			DWORD_PTR result {};
+			assert(SendMessageTimeoutW(window.hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 3000, &result));
+			auto elapsed = GetTickCount64() - before;
+			if(elapsed > slowest) slowest = elapsed;
+			++probes;
+			const auto current = read_json(settings);
+			complete = current.contains("unfinished_queue_items") && current.at("unfinished_queue_items") == urls;
+			if(early ? probes >= 3 : complete) break;
+		}
+		std::cout << "Windows GUI startup: early=" << early << ", complete=" << complete <<
+			", elapsed_ms=" << GetTickCount64()-begin << ", probes=" << probes << ", max_WM_NULL_ms=" << slowest << std::endl;
+		assert(window.hwnd && probes && (early || complete));
+		assert(PostMessageW(window.hwnd, WM_CLOSE, 0, 0));
+		assert(WaitForSingleObject(pi.hProcess, 30000) == WAIT_OBJECT_0);
+		DWORD exit_code = 0;
+		assert(GetExitCodeProcess(pi.hProcess, &exit_code) && exit_code == 0);
+		CloseHandle(pi.hProcess);
+		auto saved = read_json(settings).at("unfinished_queue_items");
+		assert(saved == urls || (early && saved == input));
+		assert(cache.read_data(urls.at(12).get<std::string>()).at("columns").at("status") == "skip");
+		assert(cache.read_data(urls.at(129).get<std::string>()).at("vidinfo").at("id") == 129);
+	}
+}
+#endif

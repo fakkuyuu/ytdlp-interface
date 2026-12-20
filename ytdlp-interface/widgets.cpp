@@ -363,9 +363,9 @@ size_t Listbox::item_count()
 }
 
 
-std::string Listbox::favicon_url_from_value(std::wstring val)
+std::string Listbox::favicon_url_from_value(std::wstring val, bool lookup)
 {
-	if(val.find(L"bandcamp.com") != -1)
+	if(lookup && val.find(L"bandcamp.com") != -1)
 	{
 		std::string res, error;
 		res = util::get_inet_res(nana::to_utf8(val), &error, true);
@@ -453,24 +453,30 @@ void widgets::Listbox::set_queue_cell(item_proxy item, size_t column, std::strin
 }
 
 
+void widgets::Listbox::set_row_text(item_proxy item, qline_t text)
+{
+	if(item != empty_item)
+	{
+		queue_columns::apply_line(*this, drawing_enabled, text, [&](size_t col, std::string value)
+		{
+			if(col == 3 && value == "skip")
+			{
+				if(!item.checked()) item.check(true);
+				if(item.fgcolor() != theme::list_check_highlight_fg)
+					item.fgcolor(theme::list_check_highlight_fg);
+			}
+			set_queue_cell(item, col, std::move(value));
+		});
+	}
+}
+
+
 void widgets::Listbox::set_line_text(std::wstring url, qline_t text, bool post)
 {
 	if(std::this_thread::get_id() == main_thread_id)
 	{
 		auto item {item_from_value(url)};
-		if(item != empty_item)
-		{
-			queue_columns::apply_line(*this, drawing_enabled, text, [&](size_t col, std::string value)
-			{
-				if(col == 3 && value == "skip")
-				{
-					if(!item.checked()) item.check(true);
-					if(item.fgcolor() != theme::list_check_highlight_fg)
-						item.fgcolor(theme::list_check_highlight_fg);
-				}
-				set_queue_cell(item, col, std::move(value));
-			});
-		}
+		set_row_text(item, std::move(text));
 	}
 	else if(!force_no_thread_safe_ops_ && no_thread_safe_ops && !*no_thread_safe_ops)
 	{

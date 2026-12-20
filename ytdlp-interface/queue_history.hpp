@@ -1,5 +1,6 @@
 #pragma once
 #include "queue_storage.hpp"
+#include <array>
 
 namespace queue_storage
 {
@@ -57,6 +58,47 @@ namespace queue_storage
 		json entries(const json &action) const
 		{
 			return unpack_item(read_json(snapshot_path(action.at("id").get<std::uint64_t>())));
+		}
+
+		struct preview_entry
+		{
+			bool available {false}, erases {false};
+			std::vector<std::pair<std::string, std::string>> titles;
+		};
+		using preview_type = std::array<preview_entry, 2>;
+
+		// History snapshots may contain the full metadata of many deleted items.
+		// Hand only the preview strings back to the UI.
+		preview_type preview() const
+		{
+			preview_type result {};
+			try
+			{
+				const auto state = index();
+				if(!state.is_object()) return result;
+				for(size_t side = 0; side < result.size(); ++side)
+				{
+					const auto &stack = state.at(side ? "redo" : "undo");
+					if(stack.empty()) continue;
+					auto &out = result[side];
+					const auto &action = stack.back();
+					out.erases = (side == 1) != action.value("addition", false);
+					auto rows = entries(action);
+					if(!rows.is_array()) continue;
+					std::unordered_set<std::string> subset;
+					const bool filtered = out.erases && action.contains("restored");
+					if(filtered) subset = action.at("restored").get<std::unordered_set<std::string>>();
+					for(const auto &entry : rows)
+					{
+						auto url = entry.at("url").get<std::string>();
+						if(filtered && !subset.contains(url)) continue;
+						out.titles.emplace_back(std::move(url), entry.at("columns").at(1).get<std::string>());
+					}
+					out.available = true;
+				}
+			}
+			catch(const json::exception &) { return {}; }
+			return result;
 		}
 
 		bool update_snapshot(const json &action, const json &entries) const

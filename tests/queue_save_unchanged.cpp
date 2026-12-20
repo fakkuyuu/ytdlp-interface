@@ -1,3 +1,5 @@
+#include "queue_startup.hpp"
+#include "queue_startup_windows.hpp"
 #include "../ytdlp-interface/queue_history.hpp"
 #include <cassert>
 #include <chrono>
@@ -8,6 +10,10 @@ int main(int argc, char **argv)
 	assert(argc == 2);
 	const fs::path root {argv[1]};
 	fs::create_directories(root);
+	test_startup(root / "startup");
+#ifdef _WIN32
+	test_startup_windows(root / "windows");
+#endif
 	const auto settings = root / "settings.json";
 	const json config = {{"unfinished_queue_items", {"url"}}};
 	assert(write_json(settings, config, 4));

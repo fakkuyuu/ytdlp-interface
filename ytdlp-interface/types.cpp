@@ -100,36 +100,31 @@ bool semver_t::operator!=(const semver_t &o)
 }
 
 
-void favicon_t::add(std::string favicon_url, callback fn)
+void favicon_t::add(std::string favicon_url, callback fn, std::wstring page)
 {
+	std::lock_guard<std::mutex> lock {mtx};
 	if(img.empty())
 	{
-		std::lock_guard<std::mutex> lock {mtx};
 		callbacks.push_back(std::move(fn));
 		if(!thr.joinable())
-			thr = std::thread {[favicon_url, this]
+		{
+			working = true;
+			thr = std::thread {[favicon_url, page = std::move(page), this]() mutable
 			{
-				working = true;
-				if(!favicon_url.empty())
-				{
-					std::string res, error;
-					res = util::get_inet_res(favicon_url, &error);
-					if(working)
-					{
-						std::lock_guard<std::mutex> lock {mtx};
-						if(!img.open(res.data(), res.size()))
-							img.open(arr_url22_png, sizeof arr_url22_png);
-						while(!callbacks.empty())
-						{
-							callbacks.back()(img);
-							callbacks.pop_back();
-						}
-						working = false;
-						if(thr.joinable())
-							thr.detach();
-					}
-				}
+				if(!page.empty()) favicon_url = widgets::Listbox::favicon_url_from_value(std::move(page));
+				std::string error;
+				auto res = util::get_inet_res(favicon_url, &error);
+				if(!working) return;
+				image loaded;
+				if(!loaded.open(res.data(), res.size()))
+					loaded.open(arr_url22_png, sizeof arr_url22_png);
+				std::lock_guard guard {mtx};
+				img = std::move(loaded);
+				for(auto &callback : callbacks) callback(img);
+				callbacks.clear();
+				working = false;
 			}};
+		}
 	}
 	else fn(img);
 }

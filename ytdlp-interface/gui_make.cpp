@@ -315,6 +315,8 @@ void GUI::make_form()
 	{
 		if(g_exiting) return;
 		g_exiting = true;
+		t_load_qitem_data.stop();
+		startup.cancel();
 		for(auto &bottom : bottoms)
 		{
 			bottom.second->working_info = false;
@@ -1022,6 +1024,11 @@ void GUI::make_message_handlers()
 	}
 
 
+	// Keep the frame movable, resizable and closable while its queue is partial.
+	for(UINT button : {WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_RBUTTONDOWN,
+		WM_RBUTTONUP, WM_RBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_CHAR})
+		msg.make_before(button, [this](UINT, WPARAM, LPARAM, LRESULT *) { return queue_loaded; });
+
 	msg.make_after(WM_COPYDATA, [&](UINT, WPARAM, LPARAM lparam, LRESULT *)
 	{
 		auto pcds {reinterpret_cast<PCOPYDATASTRUCT>(lparam)};
@@ -1062,7 +1069,10 @@ void GUI::make_message_handlers()
 			}
 		}
 		else if(pcds->dwData == ADD_URL)
-			add_url(url);
+		{
+			if(queue_loaded) add_url(url);
+			else startup_arguments.push_back(std::move(url));
+		}
 		return true;
 	});
 
@@ -1207,6 +1217,7 @@ void GUI::make_message_handlers()
 
 	msg.make_before(WM_KEYDOWN, [&](UINT, WPARAM wparam, LPARAM, LRESULT *)
 	{
+		if(!queue_loaded) return false;
 		if(queue_panel.visible())
 		{
 			if(wparam == VK_UP)
@@ -1468,18 +1479,6 @@ void GUI::make_message_handlers()
 		lbq.mark_rows_dirty();
 		item.value(lbqval_t {*reinterpret_cast<std::wstring*>(url), nullptr});
 		//adjust_lbq_headers();
-		return false;
-	});
-
-
-	msg.make_before(WM_QUEUE_FAVICON, [&](UINT, WPARAM url, LPARAM image, LRESULT *)
-	{
-		auto item = lbq.item_from_value(*reinterpret_cast<const std::wstring*>(url));
-		if(item != lbq.empty_item)
-		{
-			item.value<lbqval_t>().pimg = reinterpret_cast<nana::paint::image*>(image);
-			api::refresh_window(lbq);
-		}
 		return false;
 	});
 

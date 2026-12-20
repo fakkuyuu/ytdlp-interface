@@ -238,7 +238,7 @@ namespace widgets
 		}
 
 		size_t item_count();
-		std::string favicon_url_from_value(std::wstring val);
+		static std::string favicon_url_from_value(std::wstring val, bool lookup = true);
 		item_proxy item_from_value(std::wstring val);
 		void hilight_checked(bool enable) { hilite_checked = enable; refresh_theme(); }
 		void refresh_theme();
@@ -246,6 +246,7 @@ namespace widgets
 		void mark_rows_dirty() { rows_dirty = true; }
 		void refresh_queue_rows();
 		void set_queue_cell(item_proxy item, size_t column, std::string value);
+		void set_row_text(item_proxy item, qline_t text);
 		void set_line_text(std::wstring url, qline_t text, bool post = true);
 		void set_item_bg(std::wstring url, nana::color bg);
 		void auto_draw(bool enable) noexcept;

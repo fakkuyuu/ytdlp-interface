@@ -6,7 +6,7 @@
 
 namespace fork_update
 {
-	inline constexpr unsigned revision = 16;
+	inline constexpr unsigned revision = 17;
 	inline unsigned revision_of(const std::string &tag)
 	{
 		if(!tag.starts_with('v')) return 0;
