@@ -1,3 +1,4 @@
+#include "queue_channel.hpp"
 #include "youtube_ad.hpp"
 #include "../ytdlp-interface/fork_update.hpp"
 #include <cassert>
@@ -5,6 +6,7 @@ int main()
 {
 	using namespace fork_update;
 	test_youtube_ad();
+	test_queue_channel();
 	using nlohmann::json;
 	assert(!revision_of("v2.21.0") && !revision_of("v2.21.0-r13a") && !revision_of("v2.21.0-r65536"));
 	assert(revision_of("v2.21.0-r15") == 15);

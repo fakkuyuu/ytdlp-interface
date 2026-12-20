@@ -1,6 +1,7 @@
 ﻿#include "gui.hpp"
 #include "queue_access.hpp"
 #include "queue_columns.hpp"
+#include "queue_channel.hpp"
 #include "queue_drag.hpp"
 #include "history_preview.hpp"
 #include <codecvt>
@@ -660,16 +661,25 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 	{
 		const auto urls = selected_queue_urls();
 		const bool multiple = urls.size() > 1;
-		m.append(multiple ? "Open URLs" : "Open URL", [this, urls](menu::item_proxy)
+		auto open_links = [this](const std::vector<std::wstring> &links, bool channels, size_t missing = 0)
 		{
-			if(urls.size() > 1)
+			const auto title = channels ? L"Open channel" : L"Open URL";
+			if(links.empty())
 			{
-				const auto prompt = L"Open " + std::to_wstring(urls.size()) + L" URLs in your default browser?";
-				if(MessageBoxW(hwnd, prompt.c_str(), L"Open URLs", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+				MessageBoxW(hwnd, L"No channel URL is available yet.", title, MB_OK | MB_ICONINFORMATION);
+				return;
+			}
+			if(links.size() > 1 || missing)
+			{
+				auto prompt = L"Open " + std::to_wstring(links.size()) +
+					(channels ? (links.size() == 1 ? L" channel" : L" channels") : L" URLs") +
+					L" in your default browser?";
+				if(missing) prompt += L"\n\nItems without channel information: " + std::to_wstring(missing);
+				if(MessageBoxW(hwnd, prompt.c_str(), title, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
 					return;
 			}
 			size_t failed = 0;
-			for(const auto &url : urls)
+			for(const auto &url : links)
 			{
 				// Queue files can also contain non-web inputs. Only dispatch browser links.
 				if((_wcsnicmp(url.c_str(), L"https://", 8) && _wcsnicmp(url.c_str(), L"http://", 7)) ||
@@ -679,9 +689,37 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 			if(failed)
 			{
 				const auto message = L"Could not open " + std::to_wstring(failed) + L" of the selected URLs.";
-				MessageBoxW(hwnd, message.c_str(), L"Open URL", MB_OK | MB_ICONWARNING);
+				MessageBoxW(hwnd, message.c_str(), title, MB_OK | MB_ICONWARNING);
 			}
+		};
+		m.append(multiple ? "Open URLs" : "Open URL", [open_links, urls](menu::item_proxy)
+		{
+			open_links(urls, false);
 		});
+		auto selected_channels = [this, urls]
+		{
+			queue_channel::selection result;
+			for(const auto &url : urls)
+			{
+				if(!bottoms.contains(url)) continue;
+				const auto &bottom = bottoms.at(url);
+				// Use the same owner as the Channel column. A playlist's first
+				// video's uploader may have nothing to do with the playlist owner.
+				const nlohmann::json empty;
+				const auto &info = !bottom.queue_info_ready ? empty :
+					(bottom.playlist_info.empty() ? bottom.vidinfo : bottom.playlist_info);
+				result.add(queue_channel::resolve(info, bottom.is_ytlink, nana::to_utf8(url)));
+			}
+			return result;
+		};
+		m.append(multiple ? "Open channels" : "Open channel", [selected_channels, open_links](menu::item_proxy)
+		{
+			// Metadata may have arrived while the menu was open.
+			const auto channels = selected_channels();
+			std::vector<std::wstring> links;
+			for(const auto &link : channels.links) links.push_back(queue_columns::wide(link));
+			open_links(links, true, channels.missing);
+		}).enabled(!selected_channels().links.empty());
 		m.append(multiple ? "Copy URLs" : "Copy URL", [this, urls](menu::item_proxy)
 		{
 			copy_queue_urls(urls);
