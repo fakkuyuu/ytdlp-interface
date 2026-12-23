@@ -73,8 +73,9 @@ inline void test_live_watch()
 		rec = record.args(bin, custom);
 		assert(has(rec,"live_status=is_live & height <= 720") && has(rec,"live_status=is_live & duration>5"));
 		assert(!has(rec,"live_status=is_live"));
-		assert(split_options(R"args(-o "a \"quoted\" path\\" --proxy "")args") ==
-			std::vector<std::string>({"-o", "a \"quoted\" path\\", "--proxy", ""}));
+		const auto quoted = split_options(R"args(-o "a \"quoted\" path\\" --proxy "")args");
+		const std::vector<std::string> expected {"-o", "a \"quoted\" path\\", "--proxy", ""};
+		assert(quoted == expected);
 		for(auto bad : {"[empty]", "-f \"best", "--simulate", "--skip-download", "--sleep-requests", "--", "--match-filters"})
 		{
 			custom.custom.text = bad;
