@@ -32,13 +32,19 @@ inline void test_live_watch()
 	tools bin {"yt-dlp.exe", "C:\\ffmpeg", "", "firefox", ""};
 	auto url = cfg.channels.front().url;
 	auto has = [](const auto &args, auto s) { return std::find(args.begin(), args.end(), s) != args.end(); };
+	constexpr auto named_output = "%(channel,uploader|Channel).48s [%(channel_id,uploader_id,id)s]/%(title).120B [%(id)s] %(epoch)s.%(ext)s";
 	request probe {url, {}, false};
 	auto args = probe.args(bin, cfg);
 	assert(args.back() == url + "/streams" && has(args,"--flat-playlist") && !has(args,"--cookies-from-browser"));
+	assert(!has(args, "--output") && !has(args, named_output));
 	request record {url, page.live.front(), true};
 	args = record.args(bin, cfg);
 	assert(has(args, "--live-from-start") && has(args, "live_status=is_live") && has(args, "firefox"));
 	assert(args.back() == "https://www.youtube.com/watch?v=0123456789_");
+	assert(has(args, named_output) && has(args, cfg.folder));
+	auto from_now = record;
+	from_now.from_start = false;
+	assert(has(from_now.args(bin, cfg), named_output));
 
 	{
 		auto legacy = cfg.encode();
@@ -53,6 +59,7 @@ inline void test_live_watch()
 		auto rec = record.args(bin, restored);
 		assert(has(rec, "bv[height<=720]+ba/b") && has(rec, "--write-subs"));
 		assert(has(rec, "Test path/%(title)s.%(ext)s") && !has(rec, "[fixture]"));
+		assert(std::find(rec.begin(), rec.end(), named_output) < std::find(rec.begin(), rec.end(), "-o"));
 		assert(!has(rec, "15") && !has(rec, "--max-sleep-interval") && !has(rec, "60"));
 		assert(rec.back() == args.back());
 		custom.custom.skip_sleep = false;

@@ -170,7 +170,8 @@ namespace live_watch
 			// format, retries, etc. take precedence. Keep the control protocol last.
 			a.insert(a.end(), {"--retries", "5", "--fragment-retries", "5", "--hls-use-mpegts",
 				"--merge-output-format", "mkv", "--windows-filenames",
-				"--paths", cfg.folder, "--output", "%(channel_id)s/%(title).120B [%(id)s] %(epoch)s.%(ext)s"});
+				"--paths", cfg.folder, "--output",
+				"%(channel,uploader|Channel).48s [%(channel_id,uploader_id,id)s]/%(title).120B [%(id)s] %(epoch)s.%(ext)s"});
 			if(!specified("--match-filters")) a.insert(a.end(), {"--match-filters", "live_status=is_live"});
 			a.insert(a.end(), extra.begin(), extra.end());
 			a.insert(a.end(), {"--no-playlist", "--no-simulate", "--no-overwrites",
