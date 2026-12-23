@@ -1,6 +1,7 @@
 #pragma once
 #ifdef _WIN32
 #include "queue_startup.hpp"
+#include "live_arguments_fixture.hpp"
 #pragma comment(lib, "user32.lib")
 
 // Run a disposable copy of the built GUI on the Windows CI runner. All URLs
@@ -47,7 +48,8 @@ inline void test_startup_windows(const std::filesystem::path &root)
 			fs::copy_file(fake, root / "yt-dlp.exe", fs::copy_options::overwrite_existing);
 			const json watch = {
 				{"channels", json::array({json{{"url","https://www.youtube.com/@offline-fixture"},{"enabled",true}}})},
-				{"interval", 60}, {"folder", "Live test"}, {"from_start", true}
+				{"interval", 60}, {"folder", "Live test"}, {"from_start", true},
+				{"custom", {{"enabled", true}, {"skip_sleep", true}, {"text", live_test_options}}}
 			};
 			assert(write_json(root / "live-watch.json", watch));
 		}
@@ -93,7 +95,7 @@ inline void test_startup_windows(const std::filesystem::path &root)
 		if(!early)
 		{
 			assert(read_json(root / "live-saved.json") == json::array({"0123456789_"}));
-			std::cout << "Live watch: channel check, from-start failure, current-position retry and saved ID OK" << std::endl;
+			std::cout << "Live watch: clean probe, custom arguments, skip sleep, from-start fallback and saved ID OK" << std::endl;
 		}
 		assert(PostMessageW(window.hwnd, WM_CLOSE, 0, 0));
 		assert(WaitForSingleObject(pi.hProcess, 30000) == WAIT_OBJECT_0);

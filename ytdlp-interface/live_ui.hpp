@@ -89,7 +89,7 @@ void GUI::fm_live(const std::vector<std::string> &links)
 	themed_form fm {nullptr, *this, {}, nana::appear::decorate<nana::appear::sizable>{}};
 	fm.caption("Live watch - YouTube");
 	fm.bgcolor(theme::fmbg);
-	fm.center(826, 506);
+	fm.center(826, 576);
 	fm.div(R"(vert margin=16
 		<weight=28 <prompt weight=178><input><weight=8><addbtn weight=100>>
 		<weight=12><channels><weight=8>
@@ -98,6 +98,8 @@ void GUI::fm_live(const std::vector<std::string> &links)
 		<weight=8><weight=26 <folderlabel weight=90><folder><weight=10><browse weight=90><weight=8><openbtn weight=85>>
 		<weight=12><weight=26 <every weight=78><duration weight=60><weight=7><unit weight=62><applybtn weight=75>
 		<weight=14><beginning weight=225><weight=10><cookies>>
+		<weight=12><weight=27 <argscheck weight=150><argsbox><weight=8><usecurrent weight=105><weight=8><saveargs weight=75>>
+		<weight=6><weight=23 <skipsleep weight=172><argsnote>>
 		<weight=12><weight=32 <hint><weight=10><closebtn weight=92>>)");
 	::widgets::Label prompt {fm, "Channel URL or @handle"}, folderlabel {fm, "Save to"},
 		every {fm, "Check every"}, unit {fm, "seconds"};
@@ -114,6 +116,21 @@ void GUI::fm_live(const std::vector<std::string> &links)
 	cookies.check(watch.cfg.scan_cookies);
 	beginning.tooltip("If starting at the beginning fails, retry from the current position.");
 	cookies.tooltip("Use the cookies from Settings for channel checks too. Recordings already use them.");
+	::widgets::cbox argscheck {fm, "Custom arguments"}, skipsleep {fm, "Skip sleep options"};
+	::widgets::Combox argsbox {fm};
+	::widgets::Button usecurrent {fm, "Use current"}, saveargs {fm, "Save"};
+	::widgets::Label argsnote {fm, "Applies to new recordings only. The start position is controlled above."};
+	argscheck.check(watch.cfg.custom.enabled);
+	skipsleep.check(watch.cfg.custom.skip_sleep);
+	// Copy strings, never bind either combo to the other one's selection.
+	for(size_t i = 0; i < com_args.the_number_of_options(); ++i)
+		argsbox.push_back(com_args.text(i));
+	argsbox.editable(true);
+	argsbox.caption(watch.cfg.custom.text);
+	argsbox.tooltip("Pick a saved set or type yt-dlp options. Use double quotes for paths with spaces.");
+	usecurrent.tooltip("Copy the main window's current arguments here. Editing this copy will not affect the queue.");
+	skipsleep.tooltip("Ignore sleep interval, request and subtitle delays for recordings, including the sleep preset.");
+	saveargs.tooltip("Save the live-only arguments for all monitored channels.");
 	nana::label folder {fm}, detail {fm}, channelurl {fm}, hint {fm};
 	for(auto label : {&folder, &detail, &channelurl, &hint})
 	{
@@ -147,6 +164,51 @@ void GUI::fm_live(const std::vector<std::string> &links)
 		live_tick();
 		return true;
 	};
+	auto arg_draft = [&] {
+		return live_watch::live_arguments {argscheck.checked(), skipsleep.checked(), argsbox.caption()};
+	};
+	auto show_arg_state = [&] {
+		auto dirty = arg_draft() != watch.cfg.custom;
+		saveargs.enabled(dirty);
+		argsnote.caption(dirty ? "Unsaved changes. Save to apply to the next recording." :
+			argscheck.checked() ? "Saved for new recordings. The start position is controlled above." :
+			"Using Live watch defaults. Channel checks never use custom arguments.");
+	};
+	auto save_options = [&]() -> bool {
+		auto next = watch.cfg;
+		next.custom = arg_draft();
+		if(next.custom == watch.cfg.custom) return true;
+		try { (void)next.custom.options(); }
+		catch(const std::invalid_argument &e) { warn(live_watch::wide(e.what()).c_str()); return false; }
+		if(!save(std::move(next))) return false;
+		show_arg_state();
+		return true;
+	};
+	argscheck.events().checked(show_arg_state);
+	skipsleep.events().checked(show_arg_state);
+	argsbox.events().selected([&] {
+		argscheck.check(!argsbox.caption().empty());
+		show_arg_state();
+	});
+	argsbox.events().text_changed([&] {
+		if(argsbox.caption() != watch.cfg.custom.text) argscheck.check(!argsbox.caption().empty());
+		show_arg_state();
+	});
+	usecurrent.events().click([&] {
+		auto text = com_args.caption();
+		if(text.empty()) { warn(L"The Custom arguments field in the main window is empty."); return; }
+		argsbox.caption(text);
+		argscheck.check(true);
+		show_arg_state();
+	});
+	saveargs.events().click([&] { save_options(); });
+	fm.events().unload([&](const nana::arg_unload &arg) {
+		if(arg_draft() == watch.cfg.custom) return;
+		auto choice = MessageBoxW(owner, L"Save changes to the live recording arguments?",
+			L"Live watch", MB_YESNOCANCEL | MB_ICONQUESTION);
+		if(choice == IDCANCEL || (choice == IDYES && !save_options())) arg.cancel = true;
+	});
+	show_arg_state();
 	auto selected = [&]() -> size_t {
 		auto sel = list.selected();
 		return sel.empty() ? SIZE_MAX : sel.front().item;
@@ -194,6 +256,7 @@ void GUI::fm_live(const std::vector<std::string> &links)
 		refresh();
 	};
 	auto add_inputs = [&](const std::vector<std::string> &values) {
+		if(!save_options()) return;
 		auto next = watch.cfg;
 		size_t pos = next.channels.size();
 		for(auto &value : values) next.add(value);
@@ -210,8 +273,9 @@ void GUI::fm_live(const std::vector<std::string> &links)
 	});
 	auto manage = [&](bool erase) {
 		const auto pos = selected();
+		if(pos >= watch.cfg.channels.size()) return;
+		if(!erase && !watch.cfg.channels[pos].enabled && !save_options()) return;
 		auto next = watch.cfg;
-		if(pos >= next.channels.size()) return;
 		auto &ch = next.channels[pos];
 		if(watch.recordings(ch.url) && MessageBoxW(owner, L"Stop this channel's recording? Partial files may be left on disk.",
 			L"Live watch", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
@@ -222,6 +286,7 @@ void GUI::fm_live(const std::vector<std::string> &links)
 	remove.events().click([&] { manage(true); });
 	pause.events().click([&] { manage(false); });
 	check.events().click([&] {
+		if(!save_options()) return;
 		auto pos = selected();
 		if(pos < watch.cfg.channels.size()) watch.rows[watch.cfg.channels[pos].url].due = {};
 		live_tick();
@@ -284,6 +349,12 @@ void GUI::fm_live(const std::vector<std::string> &links)
 	fm["applybtn"] << apply;
 	fm["beginning"] << beginning;
 	fm["cookies"] << cookies;
+	fm["argscheck"] << argscheck;
+	fm["argsbox"] << argsbox;
+	fm["usecurrent"] << usecurrent;
+	fm["saveargs"] << saveargs;
+	fm["skipsleep"] << skipsleep;
+	fm["argsnote"] << argsnote;
 	fm["hint"] << hint;
 	fm["closebtn"] << closebtn;
 	fm.collocate();

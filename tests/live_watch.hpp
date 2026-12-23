@@ -1,6 +1,7 @@
 #pragma once
 #include "../ytdlp-interface/live_watch.hpp"
 #include <cassert>
+#include "live_arguments_fixture.hpp"
 #ifdef _WIN32
 #include "../ytdlp-interface/live_win.hpp"
 #endif
@@ -39,8 +40,53 @@ inline void test_live_watch()
 	assert(has(args, "--live-from-start") && has(args, "live_status=is_live") && has(args, "firefox"));
 	assert(args.back() == "https://www.youtube.com/watch?v=0123456789_");
 
+	{
+		auto legacy = cfg.encode();
+		legacy.erase("custom");
+		auto custom = settings::decode(legacy);
+		assert(!custom.custom.enabled && custom.custom.skip_sleep);
+		assert(record.args(bin, custom) == args);
+		custom.custom = {true, true, live_test_options};
+		auto restored = settings::decode(custom.encode());
+		assert(restored.custom == custom.custom);
+		assert(probe.args(bin, restored) == probe.args(bin, cfg));
+		auto rec = record.args(bin, restored);
+		assert(has(rec, "bv[height<=720]+ba/b") && has(rec, "--write-subs"));
+		assert(has(rec, "Test path/%(title)s.%(ext)s") && !has(rec, "[fixture]"));
+		assert(!has(rec, "15") && !has(rec, "--max-sleep-interval") && !has(rec, "60"));
+		assert(rec.back() == args.back());
+		custom.custom.skip_sleep = false;
+		rec = record.args(bin, custom);
+		assert(has(rec, "--sleep-interval") && has(rec,"15") && has(rec,"60"));
+		custom.custom.enabled = false;
+		assert(record.args(bin, custom) == args);
+		custom.custom = {true, true,
+			R"args([録画] --cookies "C:\Test path\cookies.txt" --min-sleep-interval=12 --sleep-requests 2 --sleep-subtitles 3 -t sleep --preset-alias=sleep --live-from-start --no-live-from-start -o "D:\録画 1\%(title)s.%(ext)s")args"};
+		auto retry = record;
+		retry.from_start = false;
+		rec = retry.args(bin, custom);
+		assert(!has(rec, "firefox") && has(rec, "C:\\Test path\\cookies.txt"));
+		assert(has(rec, "D:\\録画 1\\%(title)s.%(ext)s") && custom.custom.options().size() == 4);
+		assert(!has(rec,"--live-from-start") && has(rec,"--no-live-from-start"));
+		assert(!has(record.args(bin,custom),"--no-live-from-start"));
+		custom.custom.text = R"args(--match-filter "height <= 720" --match-filters=duration>5)args";
+		rec = record.args(bin, custom);
+		assert(has(rec,"live_status=is_live & height <= 720") && has(rec,"live_status=is_live & duration>5"));
+		assert(!has(rec,"live_status=is_live"));
+		assert(split_options(R"args(-o "a \"quoted\" path\\" --proxy "")args") ==
+			std::vector<std::string>({"-o", "a \"quoted\" path\\", "--proxy", ""}));
+		for(auto bad : {"[empty]", "-f \"best", "--simulate", "--skip-download", "--sleep-requests", "--", "--match-filters"})
+		{
+			custom.custom.text = bad;
+			bool rejected = false;
+			try { (void)custom.custom.options(); }
+			catch(const std::invalid_argument &) { rejected = true; }
+			assert(rejected);
+		}
+	}
 	monitor m;
 	cfg.add("@other");
+	cfg.custom = {true, true, live_test_options};
 	m.apply(cfg);
 	std::vector<std::shared_ptr<std::promise<result>>> replies;
 	std::vector<request> starts;
@@ -58,11 +104,15 @@ inline void test_live_watch()
 	replies[1]->set_value(page);
 	tick(1);
 	assert(starts.size() == 3 && m.recordings() == 1 && starts[2].from_start);
+	assert(has(starts[2].args(bin, cfg), "--write-subs"));
+	cfg.custom.text = "--write-thumbnail";
+	m.apply(cfg);
 	result failed;
 	failed.error = "DVR unavailable";
 	replies[2]->set_value(failed);
 	tick(2);
 	assert(starts.size() == 4 && !starts[3].from_start && !starts[3].scan());
+	assert(has(starts[3].args(bin, cfg), "--write-subs") && !has(starts[3].args(bin, cfg), "--write-thumbnail"));
 	tokens[3]->opened = true;
 	assert(m.activity(url).starts_with("REC from now"));
 	tick(59);
@@ -87,6 +137,7 @@ inline void test_live_watch()
 	replies[7]->set_value(page);
 	tick(121);
 	assert(starts.size() == 9 && starts[8].video.id == "zzzzzzzzzzz");
+	assert(has(starts[8].args(bin, cfg), "--write-thumbnail"));
 	cfg.channels[1].enabled = false;
 	m.apply(cfg);
 	assert(tokens[8]->stop);
@@ -101,6 +152,7 @@ inline void test_live_watch()
 	std::wstring path(32768, 0);
 	path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
 	bin.exe = std::filesystem::path(path).string();
+	cfg.custom = {true, true, live_test_options};
 	auto state = std::make_shared<control>();
 	auto scan_result = run(probe, probe.args(bin,cfg), state);
 	assert(scan_result.ok && scan_result.live.size() == 1);

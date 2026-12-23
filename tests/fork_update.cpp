@@ -14,6 +14,14 @@ int main(int argc, char **argv)
 	}
 	if(argc > 1 && std::string_view(argv[1]) == "--ignore-config")
 	{
+		const std::vector<std::string_view> received(argv + 2, argv + argc);
+		auto has = [&](std::string_view s) {
+			return std::find(received.begin(), received.end(), s) != received.end();
+		};
+		const bool scan = has("--dump-json");
+		if(has("--sleep-interval") || has("--max-sleep-interval") || has("[fixture]")) return 10;
+		for(auto option : {"--write-subs", "en,ja,live_chat", "bv[height<=720]+ba/b", "Test path/%(title)s.%(ext)s"})
+			if(has(option) == scan) return 11;
 		for(int i = 2; i < argc; ++i)
 		{
 			const std::string_view token = argv[i];

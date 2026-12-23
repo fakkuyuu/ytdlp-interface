@@ -1,5 +1,6 @@
 #pragma once
 #include "queue_channel.hpp"
+#include "live_arguments.hpp"
 #include <atomic>
 #include <chrono>
 #include <charconv>
@@ -58,6 +59,7 @@ namespace live_watch
 		std::string folder;
 		int interval = 60;
 		bool from_start = true, scan_cookies = false;
+		live_arguments custom;
 
 		bool add(const std::string &input)
 		{
@@ -76,7 +78,7 @@ namespace live_watch
 			json a = json::array();
 			for(auto &c : channels) a.push_back({{"url", c.url}, {"enabled", c.enabled}});
 			return {{"channels", a}, {"interval", interval}, {"folder", folder},
-				{"from_start", from_start}, {"scan_cookies", scan_cookies}};
+				{"from_start", from_start}, {"scan_cookies", scan_cookies}, {"custom", custom.encode()}};
 		}
 		static settings decode(const json &data)
 		{
@@ -84,6 +86,7 @@ namespace live_watch
 			cfg.interval = data.at("interval").get<int>();
 			cfg.from_start = data.at("from_start").get<bool>();
 			cfg.scan_cookies = data.value("scan_cookies", false);
+			if(data.contains("custom")) cfg.custom = live_arguments::decode(data.at("custom"));
 			cfg.folder = data.at("folder").get<std::string>();
 			if(!interval_value(std::to_string(cfg.interval)) || !data.at("channels").is_array() ||
 				cfg.folder.empty() || cfg.folder.find('\0') != std::string::npos) throw std::invalid_argument("Live settings");
@@ -124,7 +127,7 @@ namespace live_watch
 	};
 
 	// All arguments are separate until CreateProcessW. No shell, URL aliases or
-	// inherited per-download options (archive filters, sleeps, subtitles, etc.).
+	// implicit inheritance from the queue. Probes never receive live options.
 	struct tools
 	{
 		std::string exe, ffmpeg, proxy, browser, cookies;
@@ -135,31 +138,46 @@ namespace live_watch
 		std::string url;
 		stream video;
 		bool from_start = false;
+		// A fallback belongs to the same recording, even if the user has
+		// selected a different profile since the first attempt.
+		std::optional<live_arguments> profile = std::nullopt;
 		bool scan() const { return video.id.empty(); }
 		std::vector<std::string> args(const tools &bin, const settings &cfg) const
 		{
-			std::vector<std::string> a {bin.exe, "--ignore-config", "--encoding", "utf-8",
+			std::vector<std::string> a {bin.exe, "--ignore-config",
 				"--socket-timeout", "12", "--extractor-retries", "1", "--no-warnings"};
-			if(!bin.proxy.empty()) a.insert(a.end(), {"--proxy", bin.proxy});
-			if(!scan() || cfg.scan_cookies)
+			auto extra = scan() ? std::vector<std::string>{} : (profile ? *profile : cfg.custom).options();
+			auto specified = [&](std::string_view key) {
+				return std::any_of(extra.begin(), extra.end(), [key](const auto &arg) {
+					return arg == key || (arg.starts_with(key) && arg.size() > key.size() && arg[key.size()] == '=');
+				});
+			};
+			if(!bin.proxy.empty() && !specified("--proxy")) a.insert(a.end(), {"--proxy", bin.proxy});
+			if((!scan() || cfg.scan_cookies) && !specified("--cookies") && !specified("--cookies-from-browser") &&
+				!specified("--no-cookies") && !specified("--no-cookies-from-browser"))
 			{
 				if(!bin.browser.empty()) a.insert(a.end(), {"--cookies-from-browser", bin.browser});
 				else if(!bin.cookies.empty()) a.insert(a.end(), {"--cookies", bin.cookies});
 			}
 			if(scan())
 			{
-				a.insert(a.end(), {"--flat-playlist", "--playlist-end", "15", "--dump-json", "--", url + "/streams"});
+				a.insert(a.end(), {"--encoding", "utf-8", "--flat-playlist", "--playlist-end", "15", "--dump-json", "--", url + "/streams"});
 				return a;
 			}
-			if(bin.quickjs) a.insert(a.end(), {"--js-runtimes", "quickjs"});
-			if(!bin.ffmpeg.empty()) a.insert(a.end(), {"--ffmpeg-location", bin.ffmpeg});
-			a.insert(a.end(), {"--no-playlist", "--no-simulate", "--match-filters", "live_status=is_live",
+			if(bin.quickjs && !specified("--js-runtimes")) a.insert(a.end(), {"--js-runtimes", "quickjs"});
+			if(!bin.ffmpeg.empty() && !specified("--ffmpeg-location")) a.insert(a.end(), {"--ffmpeg-location", bin.ffmpeg});
+			// Put user options after the live defaults so -f, -o, -P, merge
+			// format, retries, etc. take precedence. Keep the control protocol last.
+			a.insert(a.end(), {"--retries", "5", "--fragment-retries", "5", "--hls-use-mpegts",
+				"--merge-output-format", "mkv", "--windows-filenames",
+				"--paths", cfg.folder, "--output", "%(channel_id)s/%(title).120B [%(id)s] %(epoch)s.%(ext)s"});
+			if(!specified("--match-filters")) a.insert(a.end(), {"--match-filters", "live_status=is_live"});
+			a.insert(a.end(), extra.begin(), extra.end());
+			a.insert(a.end(), {"--no-playlist", "--no-simulate", "--no-overwrites",
 				from_start ? "--live-from-start" : "--no-live-from-start",
-				"--retries", "5", "--fragment-retries", "5", "--hls-use-mpegts", "--no-overwrites",
-				"--merge-output-format", "mkv", "--windows-filenames", "--newline", "--progress",
+				"--encoding", "utf-8", "--newline", "--progress",
 				"--progress-template", "download:LW_BYTES:%(progress.downloaded_bytes)s",
 				"--print", "before_dl:LW_OPEN:%(id)s", "--print", "after_move:LW_SAVED:%(id)s",
-				"--paths", cfg.folder, "--output", "%(channel_id)s/%(title).120B [%(id)s] %(epoch)s.%(ext)s",
 				"--", "https://www.youtube.com/watch?v=" + video.id});
 			return a;
 		}
@@ -281,7 +299,7 @@ namespace live_watch
 					for(auto &v : out.live)
 					{
 						if(seen(v.id)) continue;
-						start({r.url, v, cfg.from_start && !current_only.contains(v.id)}, launch);
+						start({r.url, v, cfg.from_start && !current_only.contains(v.id), cfg.custom}, launch);
 						row.error = false;
 						row.detail = v.title;
 					}
@@ -298,7 +316,7 @@ namespace live_watch
 				else if(r.from_start && !out.ok)
 				{
 					current_only.insert(r.video.id);
-					start({r.url, r.video, false}, launch);
+					start({r.url, r.video, false, r.profile}, launch);
 					row.detail = "Retrying from now: " + out.error;
 				}
 				else
