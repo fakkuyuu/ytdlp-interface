@@ -720,6 +720,10 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 			for(const auto &link : channels.links) links.push_back(queue_columns::wide(link));
 			open_links(links, true, channels.missing);
 		}).enabled(!selected_channels().links.empty());
+		m.append(multiple ? "Watch channels live..." : "Watch channel live...", [this, selected_channels](menu::item_proxy)
+		{
+			fm_live(selected_channels().links);
+		}).enabled(!selected_channels().links.empty());
 		m.append(multiple ? "Copy URLs" : "Copy URL", [this, urls](menu::item_proxy)
 		{
 			copy_queue_urls(urls);

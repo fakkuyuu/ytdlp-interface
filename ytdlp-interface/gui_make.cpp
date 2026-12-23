@@ -2,6 +2,7 @@
 #include "youtube_ad.hpp"
 #include <nana/gui/filebox.hpp>
 #include <TlHelp32.h>
+#include "live_ui.hpp"
 
 
 void GUI::make_form()
@@ -31,7 +32,7 @@ void GUI::make_form()
 
 	plc_queue.div(R"(
 		vert <lbq> <weight=20> 
-		<weight=25 <btn_settings weight=106> <weight=15> <l_url> <weight=10> <start_on_add weight=170> <weight=10> <btn_qact weight=126>>
+		<weight=25 <btn_settings weight=106> <weight=8> <btn_live weight=119> <weight=12> <l_url> <weight=10> <start_on_add weight=170> <weight=10> <btn_qact weight=126>>
 		<weight=5><weight=26 <undo_button weight=86><weight=6><undo_preview><weight=10><redo_button weight=86><weight=6><redo_preview>>
 	)");
 	plc_queue["start_on_add"] << start_on_add;
@@ -60,6 +61,9 @@ void GUI::make_form()
 	plc_queue["l_url"] << l_url;
 	plc_queue["btn_qact"] << btn_qact;
 	plc_queue["btn_settings"] << btn_settings;
+	plc_queue["btn_live"] << btn_live;
+	btn_live.tooltip("Monitor YouTube channels and automatically record live streams.");
+	btn_live.events().click([this] { fm_live(); });
 
 	apply_theme(::widgets::theme::is_dark());
 
@@ -314,7 +318,15 @@ void GUI::make_form()
 	events().unload([&](const arg_unload &arg)
 	{
 		if(g_exiting) return;
+		if(live && live->recordings() && MessageBoxW(hwnd,
+			L"Stop active live recordings and exit? Unfinished recordings may remain as .part files.",
+			L"Live watch", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+		{
+			arg.cancel = true;
+			return;
+		}
 		g_exiting = true;
+		if(live) live->shutdown();
 		t_load_qitem_data.stop();
 		startup.cancel();
 		for(auto &bottom : bottoms)

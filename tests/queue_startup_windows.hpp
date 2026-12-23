@@ -39,6 +39,18 @@ inline void test_startup_windows(const std::filesystem::path &root)
 		{"cb_autostart",false}, {"cb_queue_autostart",false}, {"unfinished_queue_items",input}};
 	for(bool early : {true, false})
 	{
+		if(!early)
+		{
+			// Run the actual watcher with the local fake child. No network.
+			const auto fake = fs::absolute("fork-update-test.exe");
+			assert(fs::exists(fake));
+			fs::copy_file(fake, root / "yt-dlp.exe", fs::copy_options::overwrite_existing);
+			const json watch = {
+				{"channels", json::array({json{{"url","https://www.youtube.com/@offline-fixture"},{"enabled",true}}})},
+				{"interval", 60}, {"folder", "Live test"}, {"from_start", true}
+			};
+			assert(write_json(root / "live-watch.json", watch));
+		}
 		assert(write_json(settings, cfg));
 		STARTUPINFOW si {};
 		si.cb = sizeof(si);
@@ -73,11 +85,16 @@ inline void test_startup_windows(const std::filesystem::path &root)
 			++probes;
 			const auto current = read_json(settings);
 			complete = current.contains("unfinished_queue_items") && current.at("unfinished_queue_items") == urls;
-			if(early ? probes >= 3 : complete) break;
+			if(early ? probes >= 3 : complete && fs::exists(root / "live-saved.json")) break;
 		}
 		std::cout << "Windows GUI startup: early=" << early << ", complete=" << complete <<
 			", elapsed_ms=" << GetTickCount64()-begin << ", probes=" << probes << ", max_WM_NULL_ms=" << slowest << std::endl;
 		assert(window.hwnd && probes && (early || complete));
+		if(!early)
+		{
+			assert(read_json(root / "live-saved.json") == json::array({"0123456789_"}));
+			std::cout << "Live watch: channel check, from-start failure, current-position retry and saved ID OK" << std::endl;
+		}
 		assert(PostMessageW(window.hwnd, WM_CLOSE, 0, 0));
 		assert(WaitForSingleObject(pi.hProcess, 30000) == WAIT_OBJECT_0);
 		DWORD exit_code = 0;

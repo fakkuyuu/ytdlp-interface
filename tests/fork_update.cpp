@@ -2,8 +2,40 @@
 #include "youtube_ad.hpp"
 #include "../ytdlp-interface/fork_update.hpp"
 #include <cassert>
-int main()
+#include "live_watch.hpp"
+#include <iostream>
+int main(int argc, char **argv)
 {
+	// On Windows the same test executable acts as a deterministic yt-dlp child.
+	if(argc > 1 && std::string_view(argv[1]) == "--version")
+	{
+		std::cout << "2026.01.01" << std::endl;
+		return 0;
+	}
+	if(argc > 1 && std::string_view(argv[1]) == "--ignore-config")
+	{
+		for(int i = 2; i < argc; ++i)
+		{
+			const std::string_view token = argv[i];
+			if(token == "--dump-json")
+			{
+				std::cout << R"({"id":"0123456789_","live_status":"is_live"})" << std::endl;
+				return 0;
+			}
+			if(token == "--live-from-start")
+			{
+				std::cerr << "ERROR: from start unavailable" << std::endl;
+				return 1;
+			}
+			if(token == "--no-live-from-start")
+			{
+				std::cout << "LW_OPEN:0123456789_\nLW_BYTES:12345\nLW_SAVED:0123456789_" << std::endl;
+				return 0;
+			}
+		}
+		return 2;
+	}
+	test_live_watch();
 	using namespace fork_update;
 	test_youtube_ad();
 	test_queue_channel();

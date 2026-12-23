@@ -27,6 +27,8 @@ const bool X64 {INTPTR_MAX == INT64_MAX}, win7 {util::is_win7()};
 const std::string ytdlp_fname {X64 ? (win7 ? "yt-dlp_win7.exe" : "yt-dlp.exe") : (win7 ? "yt-dlp_x86_win7.exe" : "yt-dlp_x86.exe")};
 
 
+namespace live_watch { class monitor; }
+
 class GUI : public themed_form, IDropTarget
 {
 public:
@@ -291,6 +293,13 @@ private:
 	void updater_update_deno(themed_form &parent);
 	void updater_update_misc(bool ytdlp, fs::path target = "");
 	bool updater_check_paths(bool ffmpeg_only);
+	std::shared_ptr<live_watch::monitor> live;
+	std::atomic_bool live_enabled {false};
+	bool live_settings_error {false};
+	widgets::Button btn_live {queue_panel, "Live watch", true};
+	void live_init();
+	void live_tick();
+	void fm_live(const std::vector<std::string> &links = {});
 	void fm_settings(std::string start_page = "");
 	void fm_queue_colors(nana::window owner);
 	void fm_settings_info(nana::window owner);

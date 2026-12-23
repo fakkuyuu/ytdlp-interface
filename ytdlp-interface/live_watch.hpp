@@ -1,0 +1,326 @@
+#pragma once
+#include "queue_channel.hpp"
+#include <atomic>
+#include <chrono>
+#include <charconv>
+#include <future>
+#include <functional>
+#include <list>
+#include <map>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <cstdint>
+#include <sstream>
+
+namespace live_watch
+{
+	using json = nlohmann::json;
+	using clock_type = std::chrono::steady_clock;
+	using seconds = std::chrono::seconds;
+	using instant = clock_type::time_point;
+
+	inline bool valid_id(std::string_view id)
+	{
+		return id.size() == 11 && id.find_first_not_of(
+			"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") == id.npos;
+	}
+
+	inline std::string normalize(std::string input)
+	{
+		auto first = input.find_first_not_of(" \r\n\t");
+		if(first == input.npos || input.size() > 2048) return {};
+		input = input.substr(first, input.find_last_not_of(" \r\n\t") - first + 1);
+		if(input.starts_with("@")) input = "https://www.youtube.com/" + input;
+		else if(input.starts_with("UC") && input.size() == 24) input = "https://www.youtube.com/channel/" + input;
+		else if(input.starts_with("www.youtube.com/") || input.starts_with("youtube.com/")) input = "https://" + input;
+		return queue_channel::web_link(input, true);
+	}
+
+	inline int interval_value(std::string_view s)
+	{
+		int value = 0;
+		const auto end = s.data() + s.size();
+		auto parsed = std::from_chars(s.data(), end, value);
+		return parsed.ec == std::errc{} && parsed.ptr == end && value >= 15 && value <= 86400 ? value : 0;
+	}
+
+	struct channel
+	{
+		std::string url;
+		bool enabled = true;
+		bool operator==(const channel &) const = default;
+	};
+
+	struct settings
+	{
+		std::vector<channel> channels;
+		std::string folder;
+		int interval = 60;
+		bool from_start = true, scan_cookies = false;
+
+		bool add(const std::string &input)
+		{
+			auto url = normalize(input);
+			if(url.empty() || std::any_of(channels.begin(), channels.end(),
+				[&](const auto &c) { return c.url == url; })) return false;
+			channels.push_back({url});
+			return true;
+		}
+		bool enabled(const std::string &url) const
+		{
+			return std::any_of(channels.begin(), channels.end(), [&](const auto &c){ return c.enabled && c.url == url; });
+		}
+		json encode() const
+		{
+			json a = json::array();
+			for(auto &c : channels) a.push_back({{"url", c.url}, {"enabled", c.enabled}});
+			return {{"channels", a}, {"interval", interval}, {"folder", folder},
+				{"from_start", from_start}, {"scan_cookies", scan_cookies}};
+		}
+		static settings decode(const json &data)
+		{
+			settings cfg;
+			cfg.interval = data.at("interval").get<int>();
+			cfg.from_start = data.at("from_start").get<bool>();
+			cfg.scan_cookies = data.value("scan_cookies", false);
+			cfg.folder = data.at("folder").get<std::string>();
+			if(!interval_value(std::to_string(cfg.interval)) || !data.at("channels").is_array() ||
+				cfg.folder.empty() || cfg.folder.find('\0') != std::string::npos) throw std::invalid_argument("Live settings");
+			for(const auto &c : data.at("channels"))
+			{
+				if(!cfg.add(c.at("url").get<std::string>())) throw std::invalid_argument("Live channel");
+				cfg.channels.back().enabled = c.at("enabled").get<bool>();
+			}
+			return cfg;
+		}
+	};
+
+	struct stream { std::string id, title; };
+	struct result
+	{
+		bool ok = false, saved = false;
+		std::string error, channel_name;
+		std::vector<stream> live;
+		unsigned entries = 0;
+
+		void parse_entry(const std::string &line)
+		{
+			auto entry = json::parse(line, nullptr, false);
+			if(!entry.is_object()) return;
+			auto field = [&](const char *key) {
+				auto it = entry.find(key);
+				return it != entry.end() && it->is_string() ? it->get<std::string>() : std::string{};
+			};
+			const auto id = field("id");
+			if(!valid_id(id)) return;
+			++entries;
+			if(channel_name.empty()) channel_name = field("channel");
+			if(channel_name.empty()) channel_name = field("uploader");
+			auto state = field("live_status");
+			if(state == "is_live" || (state.empty() && entry.contains("is_live") && entry.at("is_live") == true))
+				live.push_back({id, field("title")});
+		}
+	};
+
+	// All arguments are separate until CreateProcessW. No shell, URL aliases or
+	// inherited per-download options (archive filters, sleeps, subtitles, etc.).
+	struct tools
+	{
+		std::string exe, ffmpeg, proxy, browser, cookies;
+		bool quickjs = false;
+	};
+	struct request
+	{
+		std::string url;
+		stream video;
+		bool from_start = false;
+		bool scan() const { return video.id.empty(); }
+		std::vector<std::string> args(const tools &bin, const settings &cfg) const
+		{
+			std::vector<std::string> a {bin.exe, "--ignore-config", "--encoding", "utf-8",
+				"--socket-timeout", "12", "--extractor-retries", "1", "--no-warnings"};
+			if(!bin.proxy.empty()) a.insert(a.end(), {"--proxy", bin.proxy});
+			if(!scan() || cfg.scan_cookies)
+			{
+				if(!bin.browser.empty()) a.insert(a.end(), {"--cookies-from-browser", bin.browser});
+				else if(!bin.cookies.empty()) a.insert(a.end(), {"--cookies", bin.cookies});
+			}
+			if(scan())
+			{
+				a.insert(a.end(), {"--flat-playlist", "--playlist-end", "15", "--dump-json", "--", url + "/streams"});
+				return a;
+			}
+			if(bin.quickjs) a.insert(a.end(), {"--js-runtimes", "quickjs"});
+			if(!bin.ffmpeg.empty()) a.insert(a.end(), {"--ffmpeg-location", bin.ffmpeg});
+			a.insert(a.end(), {"--no-playlist", "--no-simulate", "--match-filters", "live_status=is_live",
+				from_start ? "--live-from-start" : "--no-live-from-start",
+				"--retries", "5", "--fragment-retries", "5", "--hls-use-mpegts", "--no-overwrites",
+				"--merge-output-format", "mkv", "--windows-filenames", "--newline", "--progress",
+				"--progress-template", "download:LW_BYTES:%(progress.downloaded_bytes)s",
+				"--print", "before_dl:LW_OPEN:%(id)s", "--print", "after_move:LW_SAVED:%(id)s",
+				"--paths", cfg.folder, "--output", "%(channel_id)s/%(title).120B [%(id)s] %(epoch)s.%(ext)s",
+				"--", "https://www.youtube.com/watch?v=" + video.id});
+			return a;
+		}
+	};
+
+	struct control
+	{
+		std::atomic_bool stop {false}, opened {false};
+		std::atomic_uint64_t bytes {0};
+	};
+	using token = std::shared_ptr<control>;
+	using launch_fn = std::function<std::future<result>(const request &, token)>;
+	struct status
+	{
+		instant due {};
+		std::string name, checked, detail;
+		bool error = false;
+	};
+	struct job
+	{
+		request req;
+		token state;
+		std::future<result> done;
+	};
+
+	// Only the GUI thread owns scheduler state. Workers get an immutable snapshot
+	// of one command and communicate via the future and the three atomics above.
+	class monitor
+	{
+		std::list<job> jobs;
+		std::vector<std::string> saved;
+		std::unordered_set<std::string> current_only;
+		void start(request req, const launch_fn &launch)
+		{
+			auto state = std::make_shared<control>();
+			auto f = launch(req, state);
+			jobs.push_back({std::move(req), std::move(state), std::move(f)});
+		}
+	public:
+		settings cfg;
+		std::map<std::string, status> rows;
+		bool dirty = false;
+		void restore_saved(const json &ids)
+		{
+			if(ids.is_array()) for(auto &id : ids)
+				if(id.is_string() && valid_id(id.get<std::string>())) saved.push_back(id.get<std::string>());
+		}
+		json history() const { return saved; }
+		bool seen(const std::string &id) const
+		{
+			return std::find(saved.begin(), saved.end(), id) != saved.end() ||
+				std::any_of(jobs.begin(), jobs.end(), [&](auto &j){ return j.req.video.id == id; });
+		}
+		size_t recordings(const std::string &url = {}) const
+		{
+			return std::count_if(jobs.begin(), jobs.end(), [&](auto &j) {
+				return !j.req.scan() && (url.empty() || url == j.req.url);
+			});
+		}
+		bool scanning(const std::string &url) const
+		{
+			return std::any_of(jobs.begin(), jobs.end(), [&](auto &j){ return j.req.scan() && j.req.url == url; });
+		}
+		std::string activity(const std::string &url) const
+		{
+			for(auto &j : jobs) if(!j.req.scan() && j.req.url == url)
+			{
+				if(j.state->stop) return "Stopping...";
+				auto n = recordings(url);
+				std::string mode = j.state->opened ? "REC " : "Starting ";
+				mode += j.req.from_start ? "from start" : "from now";
+				if(n > 1) mode += " x" + std::to_string(n);
+				if(auto bytes = j.state->bytes.load()) mode += "  " + std::to_string(bytes / 1048576) + " MiB";
+				return mode + "  " + j.req.video.title;
+			}
+			return {};
+		}
+		void apply(settings next)
+		{
+			for(auto &j : jobs) if(!next.enabled(j.req.url)) j.state->stop = true;
+			for(auto &c : next.channels)
+				if(!cfg.enabled(c.url) || cfg.interval != next.interval) rows[c.url].due = {};
+			std::erase_if(rows, [&](auto &r) { return !next.enabled(r.first); });
+			cfg = std::move(next);
+		}
+		void shutdown()
+		{
+			for(auto &j : jobs) j.state->stop = true;
+			jobs.clear(); // async tasks release their private process trees before returning
+		}
+		~monitor() { shutdown(); }
+
+		void tick(instant now, const std::string &stamp, const launch_fn &launch)
+		{
+			for(auto it = jobs.begin(); it != jobs.end();)
+			{
+				if(it->done.wait_for(seconds(0)) != std::future_status::ready) { ++it; continue; }
+				auto j = std::move(*it);
+				it = jobs.erase(it);
+				auto &r = j.req;
+				if(j.state->stop || !cfg.enabled(r.url)) continue;
+				result out;
+				try { out = j.done.get(); }
+				catch(...) { out.error = "Worker failed"; }
+				auto &row = rows[r.url];
+				if(r.scan())
+				{
+					row.checked = stamp;
+					if(!out.channel_name.empty()) row.name = out.channel_name;
+					if(!out.ok)
+					{
+						row.error = true;
+						row.detail = "Check failed: " + out.error;
+						continue;
+					}
+					if(row.detail.starts_with("Check failed:")) { row.detail.clear(); row.error = false; }
+					if(!out.entries && row.detail.empty()) row.detail = "No streams listed";
+					if(out.entries && row.detail == "No streams listed") row.detail.clear();
+					for(auto &v : out.live)
+					{
+						if(seen(v.id)) continue;
+						start({r.url, v, cfg.from_start && !current_only.contains(v.id)}, launch);
+						row.error = false;
+						row.detail = v.title;
+					}
+				}
+				else if(out.ok && out.saved)
+				{
+					saved.push_back(r.video.id);
+					if(saved.size() > 512) saved.erase(saved.begin());
+					current_only.erase(r.video.id);
+					dirty = true;
+					row.detail = "Saved " + stamp + "  " + r.video.title;
+					row.error = false;
+				}
+				else if(r.from_start && !out.ok)
+				{
+					current_only.insert(r.video.id);
+					start({r.url, r.video, false}, launch);
+					row.detail = "Retrying from now: " + out.error;
+				}
+				else
+				{
+					row.error = !out.ok;
+					row.detail = out.ok ? "No longer live" : "Recording failed: " + out.error;
+					// Never loop on a stale URL: resume only after another live result.
+				}
+			}
+
+			auto checks = std::count_if(jobs.begin(), jobs.end(), [](auto &j){ return j.req.scan(); });
+			while(checks < 2)
+			{
+				const channel *next = nullptr;
+				for(auto &c : cfg.channels)
+					if(c.enabled && !scanning(c.url) && rows[c.url].due <= now &&
+						(!next || rows[c.url].due < rows[next->url].due)) next = &c;
+				if(!next) break;
+				rows[next->url].due = now + seconds(cfg.interval);
+				start({next->url, {}, false}, launch);
+				++checks;
+			}
+		}
+	};
+}

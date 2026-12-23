@@ -110,6 +110,7 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 	tqueue.elapse([this]
 	{
 		if(!queue_loaded || g_exiting) return;
+		live_tick();
 		if(!thr_queue_remove.joinable())
 		{
 			flush_favicons();
@@ -146,7 +147,7 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 		if(start_suspend_fm)
 		{
 			start_suspend_fm = false;
-			fm_suspend();
+			if(!live_enabled) fm_suspend();
 		}
 		if(save_queue.exchange(false))
 			queue_save();
@@ -1055,7 +1056,7 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 				}
 				if(working && bottom.dl_thread.joinable())
 					bottom.dl_thread.detach();
-				if(!on_add && close_when_finished)
+				if(!on_add && close_when_finished && !live_enabled)
 					close();
 			}
 		});
@@ -2524,7 +2525,7 @@ void GUI::process_added_downloads()
 	if(pending_added_urls.empty() && added_download_finished.exchange(false) && !active)
 	{
 		access.unlock();
-		if(close_when_finished) close();
+		if(close_when_finished && !live_enabled) close();
 		else if(pwr_shutdown || pwr_hibernate || pwr_sleep) start_suspend_fm = true;
 	}
 }
