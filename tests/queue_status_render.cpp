@@ -10,8 +10,106 @@
 #include <nana/gui/drawing.hpp>
 #include <set>
 
-int main()
+#include "../ytdlp-interface/format_selection.hpp"
+#include <windows.h>
+#include <process.h>
+#include <cstdlib>
+#include <exception>
+#include <string_view>
+
+static void formats_dialog(bool legacy, bool hide, bool video, std::vector<int> &saved)
 {
+	nana::form fm{nana::rectangle{20, 20, 700, 260}};
+	nana::listbox formats{fm, nana::rectangle{0, 0, 680, 240}};
+	formats.checkable(true);
+	for(auto col : {"format", "acodec", "vcodec", "ext", "fps", "ch", "vbr", "abr", "tbr", "asr", "filesize"})
+		formats.append_header(col, 55);
+	formats.append({"Audio only", "Video only"});
+	for(auto fmt : {"91", "92", "93", "94", "300", "301"})
+		formats.at(0).append({fmt, "aac", "avc", "mp4", "30", "---", "---", "---", "900", "---", "---"});
+	if(hide)
+		for(auto id : {5, 6, 7, 9, 10}) formats.column_at(id).visible(false);
+	if(!video) formats.erase(2);
+	formats.erase(1);
+	if(video)
+	{
+		formats.at(1).append({"v1"});
+		formats.at(1).append({"v2"});
+	}
+	format_selection::restore_columns(formats, saved);
+	const std::vector<int> layout {2, 0, 1, 3, 8, 5, 6, 7, 4, 9, 10};
+	if(!legacy)
+	{
+		if(saved.empty())
+		{
+			formats.move_column(1, 0);
+			formats.move_column(2, 1);
+			formats.move_column(8, 4);
+			formats.move_column(4, 8);
+		}
+		else assert(format_selection::column_order(formats) == layout);
+		auto invalid = layout;
+		invalid.back() = 2;
+		format_selection::restore_columns(formats, invalid);
+		assert(format_selection::column_order(formats) == layout);
+		assert(!format_selection::audio_header(formats, nana::listbox::index_pair{}));
+		formats.at(0).at(0).check(true);
+		auto last = formats.at(0).back();
+		last.check(true);
+		format_selection::choose(formats, last, true);
+		assert(formats.checked().size() == 1 && last.checked());
+		if(video)
+		{
+			formats.at(1).at(0).check(true);
+			auto v = formats.at(1).back();
+			v.check(true);
+			format_selection::choose(formats, v, false);
+			assert(formats.checked().size() == 1 && v.checked());
+		}
+	}
+	bool closed = false;
+	fm.events().unload([&] {
+		if(legacy)
+		{
+			// Probe r24 in a separate process. An exception from Nana's
+			// noexcept position(true) cannot be caught by the caller.
+			std::set_terminate([] {
+				auto error = std::current_exception();
+				if(error)
+					try { std::rethrow_exception(error); }
+					catch(const std::invalid_argument &e) {
+						std::cerr << "r24 hidden column on close: " << e.what() << std::endl;
+						std::_Exit(86);
+					}
+					catch(...) {}
+				std::_Exit(87);
+			});
+			for(size_t i = 0; i < formats.column_size(); ++i)
+				saved.push_back(static_cast<int>(formats.column_at(i).position(true)));
+		}
+		else saved = format_selection::column_order(formats);
+		closed = true;
+	});
+	fm.show();
+	SendMessageW(reinterpret_cast<HWND>(fm.native_handle()), WM_CLOSE, 0, 0);
+	assert(closed && (legacy || saved == layout));
+}
+
+int main(int argc, char **argv)
+{
+	std::vector<int> saved;
+	if(argc == 2 && std::string_view(argv[1]) == "--r24-close")
+	{
+		formats_dialog(true, true, false, saved);
+		return 0;
+	}
+	const auto result = _spawnl(_P_WAIT, argv[0], argv[0], "--r24-close", static_cast<char*>(nullptr));
+	// Allow a future Nana version that handles hidden columns gracefully.
+	assert(result == 86 || result == 0);
+	std::cout << "r24 close probe result: " << result << std::endl;
+	for(int i = 0; i < 12; ++i)
+		formats_dialog(false, i % 3 != 2, i % 3 == 1, saved);
+	std::cout << "r25: 12 formats WM_CLOSE cycles passed with restored order" << std::endl;
 	nana::form form{nana::rectangle{20, 20, 360, 140}};
 	nana::listbox list{form, nana::rectangle{0, 0, 350, 130}};
 	list.append_header("Title", 140);

@@ -3,6 +3,7 @@
 #include "../ytdlp-interface/fork_update.hpp"
 #include <cassert>
 #include "live_watch.hpp"
+#include "format_selection.hpp"
 #include <iostream>
 int main(int argc, char **argv)
 {
@@ -48,6 +49,7 @@ LW_FILE:"D:\\Custom path\\test.mkv"
 		}
 		return 2;
 	}
+	test_format_preview();
 	test_live_watch();
 	using namespace fork_update;
 	test_youtube_ad();
