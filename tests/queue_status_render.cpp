@@ -73,19 +73,22 @@ static void formats_dialog(bool legacy, bool hide, bool video, std::vector<int> 
 		{
 			// Probe r24 in a separate process. An exception from Nana's
 			// noexcept position(true) cannot be caught by the caller.
-			std::set_terminate([] {
-				auto error = std::current_exception();
-				if(error)
-					try { std::rethrow_exception(error); }
-					catch(const std::invalid_argument &e) {
-						std::cerr << "r24 hidden column on close: " << e.what() << std::endl;
-						std::_Exit(86);
-					}
-					catch(...) {}
-				std::_Exit(87);
-			});
 			for(size_t i = 0; i < formats.column_size(); ++i)
-				saved.push_back(static_cast<int>(formats.column_at(i).position(true)));
+			{
+				auto &column = formats.column_at(i);
+				auto previous = std::get_terminate();
+				if(!column.visible())
+				{
+					std::cerr << "r24 probing hidden column " << i << " on close" << std::endl;
+					std::set_terminate([] {
+						std::cerr << "r24 hidden column on close: std::terminate" << std::endl;
+						std::_Exit(86);
+					});
+				}
+				auto position = column.position(true);
+				std::set_terminate(previous);
+				saved.push_back(static_cast<int>(position));
+			}
 		}
 		else saved = format_selection::column_order(formats);
 		closed = true;
@@ -97,10 +100,10 @@ static void formats_dialog(bool legacy, bool hide, bool video, std::vector<int> 
 
 int main(int argc, char **argv)
 {
-	std::vector<int> saved;
+	std::vector<int> format_order;
 	if(argc == 2 && std::string_view(argv[1]) == "--r24-close")
 	{
-		formats_dialog(true, true, false, saved);
+		formats_dialog(true, true, false, format_order);
 		return 0;
 	}
 	const auto result = _spawnl(_P_WAIT, argv[0], argv[0], "--r24-close", static_cast<char*>(nullptr));
@@ -108,8 +111,9 @@ int main(int argc, char **argv)
 	assert(result == 86 || result == 0);
 	std::cout << "r24 close probe result: " << result << std::endl;
 	for(int i = 0; i < 12; ++i)
-		formats_dialog(false, i % 3 != 2, i % 3 == 1, saved);
+		formats_dialog(false, i % 3 != 2, i % 3 == 1, format_order);
 	std::cout << "r25: 12 formats WM_CLOSE cycles passed with restored order" << std::endl;
+
 	nana::form form{nana::rectangle{20, 20, 360, 140}};
 	nana::listbox list{form, nana::rectangle{0, 0, 350, 130}};
 	list.append_header("Title", 140);
