@@ -1101,7 +1101,7 @@ void GUI::make_message_handlers()
 	});
 
 
-	msg.make_after(WM_KEYDOWN, [&](UINT, WPARAM wparam, LPARAM, LRESULT *)
+	msg.make_after(WM_KEYDOWN, [&](UINT, WPARAM wparam, LPARAM lparam, LRESULT *)
 	{
 		if(wparam == VK_F8 && queue_loaded && !g_exiting && !(lparam & (1L << 30)))
 		{
