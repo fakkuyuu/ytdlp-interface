@@ -64,6 +64,7 @@ private:
 		thr_queue_remove, thr_ver_deno, thr_releases_deno, thr_updater_deno;
 	CComPtr<ITaskbarList3> i_taskbar;
 	DWORD last_ad_clipboard {0}, live_clipboard {0};
+	bool live_dialog_open = false;
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
 	const std::string ver_tag {"v2.21.0"}, title {"ytdlp-interface " + ver_tag.substr(0, 5)};
 	const unsigned MINW {900}, MINH {700}; // min client area size
@@ -460,7 +461,11 @@ public:
 
 	HRESULT STDMETHODCALLTYPE DragEnter(IDataObject*, DWORD, POINTL, DWORD*) override;
 	HRESULT STDMETHODCALLTYPE DragLeave() override;
-	HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL, DWORD*) override { return S_OK; }
+	HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL, DWORD *effect) override
+	{
+		if(live_dialog_open && effect) *effect = DROPEFFECT_NONE;
+		return S_OK;
+	}
 	HRESULT STDMETHODCALLTYPE Drop(IDataObject*, DWORD, POINTL, DWORD*) override;
 	ULONG STDMETHODCALLTYPE AddRef() override { return S_OK; }
 	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void**) override { return S_OK; }

@@ -2683,8 +2683,9 @@ void GUI::sync_widgets_with_preset()
 }
 
 
-HRESULT STDMETHODCALLTYPE GUI::DragEnter(IDataObject *pDataObj, DWORD, POINTL, DWORD*)
+HRESULT STDMETHODCALLTYPE GUI::DragEnter(IDataObject *pDataObj, DWORD, POINTL, DWORD *effect)
 {
+	if(live_dialog_open) { if(effect) *effect = DROPEFFECT_NONE; return S_OK; }
 	FORMATETC fmtetc {CF_TEXT, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
 	STGMEDIUM stgmedium;
 	HRESULT hr {pDataObj->GetData(&fmtetc, &stgmedium)};
@@ -2710,14 +2711,16 @@ HRESULT STDMETHODCALLTYPE GUI::DragEnter(IDataObject *pDataObj, DWORD, POINTL, D
 
 HRESULT STDMETHODCALLTYPE GUI::DragLeave()
 {
+	if(live_dialog_open) return S_OK;
 	l_url.events().mouse_leave.emit({}, l_url);
 	util::set_clipboard_text(hwnd, drop_cliptext_temp);
 	return S_OK;
 }
 
 
-HRESULT STDMETHODCALLTYPE GUI::Drop(IDataObject *pDataObj, DWORD, POINTL, DWORD*)
+HRESULT STDMETHODCALLTYPE GUI::Drop(IDataObject *pDataObj, DWORD, POINTL, DWORD *effect)
 {
+	if(live_dialog_open) { if(effect) *effect = DROPEFFECT_NONE; return S_OK; }
 	auto sel {lbq.selected()};
 	if(sel.empty())
 		qurl.clear();

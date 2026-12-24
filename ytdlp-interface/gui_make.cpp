@@ -1390,7 +1390,7 @@ void GUI::make_message_handlers()
 
 	msg.make_before(WM_SETFOCUS, [&](UINT, WPARAM, LPARAM lparam, LRESULT *)
 	{
-		if(queue_loaded && (conf.cb_add_on_focus || conf.add_ad_on_focus))
+		if(!live_dialog_open && queue_loaded && (conf.cb_add_on_focus || conf.add_ad_on_focus))
 		{
 			const auto sequence = GetClipboardSequenceNumber();
 			// Copy URL from history is deliberately independent of Add to queue.

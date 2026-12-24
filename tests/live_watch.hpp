@@ -2,6 +2,7 @@
 #include "../ytdlp-interface/live_watch.hpp"
 #include <cassert>
 #include "live_arguments_fixture.hpp"
+#include "live_drop.hpp"
 #ifdef _WIN32
 #include "../ytdlp-interface/live_win.hpp"
 #endif
@@ -128,6 +129,7 @@ inline void test_live_watch()
 {
 	using namespace live_watch;
 	test_live_history();
+	test_live_drop();
 	test_watch_results();
 	settings cfg;
 	assert(cfg.interval == 60 && cfg.from_start && !cfg.scan_cookies);

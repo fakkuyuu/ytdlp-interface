@@ -1,5 +1,6 @@
 #pragma once
 #include "live_win.hpp"
+#include "live_drop.hpp"
 #include "live_history_ui.hpp"
 #include "queue_columns.hpp"
 #include <nana/gui/widgets/tabbar.hpp>
@@ -163,6 +164,13 @@ std::string GUI::queue_recordings(const std::vector<std::string> &ids, bool down
 void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 {
 	using ::widgets::theme;
+	if(live_dialog_open) return;
+	struct dialog_scope
+	{
+		bool &active;
+		explicit dialog_scope(bool &flag) : active(flag) { active = true; }
+		~dialog_scope() { active = false; }
+	} scope {live_dialog_open};
 	live_init();
 	if(!live || live_settings_error)
 	{
@@ -221,6 +229,7 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 		every {fm, "Check every"}, unit {fm, "seconds"};
 	::widgets::Textbox input {fm}, duration {fm};
 	input.multi_lines(false);
+	input.tooltip("Type a channel URL or @handle, or drag a YouTube channel link anywhere onto Live watch.");
 	duration.multi_lines(false);
 	duration.caption(std::to_string(watch.cfg.interval));
 	duration.tooltip("15 to 86400 seconds. Click Set to apply.");
@@ -320,12 +329,6 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 		show_arg_state();
 	});
 	saveargs.events().click([&] { save_options(); });
-	fm.events().unload([&](const nana::arg_unload &arg) {
-		if(arg_draft() == watch.cfg.custom) return;
-		auto choice = MessageBoxW(owner, L"Save changes to the live recording arguments?",
-			L"Live watch", MB_YESNOCANCEL | MB_ICONQUESTION);
-		if(choice == IDCANCEL || (choice == IDYES && !save_options())) arg.cancel = true;
-	});
 	show_arg_state();
 	auto selected = [&]() -> size_t {
 		auto sel = list.selected();
@@ -434,17 +437,30 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 		list.auto_draw(true);
 		refresh();
 	};
-	auto add_inputs = [&](const std::vector<std::string> &values) {
-		if(!save_options()) return;
+	auto add_inputs = [&](const std::vector<std::string> &values, bool dropped = false) -> bool {
+		if(!save_options()) return false;
 		auto next = watch.cfg;
 		size_t pos = next.channels.size();
 		for(auto &value : values) next.add(value);
 		if(pos == next.channels.size())
 		{
+			if(dropped && !values.empty())
+				for(size_t i = 0; i < next.channels.size(); ++i)
+					if(next.channels[i].url == values.front())
+					{
+						list.at(0).at(i).select(true);
+						list.scroll(true, list.at(0).at(i).pos());
+						refresh();
+						return true;
+					}
 			warn(L"Enter a YouTube channel URL or @handle that is not already in the list.");
-			return;
+			return false;
 		}
-		if(save(std::move(next))) { input.caption(""); rebuild(pos); }
+		if(!save(std::move(next))) return false;
+		if(!dropped) input.caption("");
+		rebuild(pos);
+		if(dropped) list.scroll(true, list.at(0).at(pos).pos());
+		return true;
 	};
 	add.events().click([&] { add_inputs({input.caption()}); });
 	input.events().key_press([&](const nana::arg_keyboard &arg) {
@@ -552,6 +568,31 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 	switch_page(show_history);
 	rebuild(0);
 	if(!links.empty()) add_inputs(links);
+	live_watch::drop_registration drops;
+	const bool attached = drops.attach(owner, [&](const std::vector<std::string> &urls) {
+		if(!IsWindowEnabled(owner)) return false;
+		if(tabs.activated() != 0) tabs.activated(0);
+		// A browser may also have copied this URL. Do not let focus restoration
+		// add that same channel to the queue when the modal dialog closes.
+		if(conf.cb_add_on_focus)
+		{
+			const auto sequence = GetClipboardSequenceNumber();
+			auto copied = live_watch::normalize(nana::to_utf8(util::get_clipboard_text()));
+			if(!copied.empty() && std::find(urls.begin(), urls.end(), copied) != urls.end())
+				live_clipboard = sequence;
+		}
+		return add_inputs(urls, true);
+	});
+	if(!attached) hint.caption("Drag and drop unavailable. Paste a channel URL above and click Add.");
+	fm.events().unload([&](const nana::arg_unload &arg) {
+		if(arg_draft() != watch.cfg.custom)
+		{
+			auto choice = MessageBoxW(owner, L"Save changes to the live recording arguments?",
+				L"Live watch", MB_YESNOCANCEL | MB_ICONQUESTION);
+			if(choice == IDCANCEL || (choice == IDYES && !save_options())) arg.cancel = true;
+		}
+		if(!arg.cancel) drops.reset();
+	});
 	nana::timer refresh_timer;
 	refresh_timer.interval(std::chrono::milliseconds(500));
 	refresh_timer.elapse([&] { if(tabs.activated() == 1) recordings.refresh(); else refresh(); });
