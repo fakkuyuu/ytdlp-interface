@@ -1,5 +1,5 @@
 #pragma once
-#include "json.hpp"
+#include "queue_channel.hpp"
 #include <algorithm>
 #include <string>
 #include <string_view>
@@ -42,6 +42,7 @@ namespace live_watch
 	struct recording
 	{
 		std::string id, started, channel, title, status, folder, file;
+		std::string channel_url, note;
 		bool active() const { return status == "Recording"; }
 		std::string url() const { return video_url(id); }
 	};
@@ -65,13 +66,21 @@ namespace live_watch
 			changed();
 		}
 
+		const recording *latest(const std::string &link) const
+		{
+			if(!link.empty()) for(auto it = items.rbegin(); it != items.rend(); ++it)
+				if(it->channel_url == link) return &*it;
+			return nullptr;
+		}
+
 		void finish(const std::string &id, const std::string &state, const std::string &file = {},
-			const std::string &channel = {}, const std::string &title = {})
+			const std::string &channel = {}, const std::string &title = {}, const std::string &note = {})
 		{
 			for(auto it = items.rbegin(); it != items.rend(); ++it)
 				if(it->id == id && it->active())
 				{
 					it->status = state;
+					it->note = note;
 					it->file = file;
 					if(!channel.empty()) it->channel = channel;
 					if(!title.empty()) it->title = title;
@@ -104,7 +113,8 @@ namespace live_watch
 			auto data = nlohmann::json::array();
 			for(const auto &r : items)
 				data.push_back({{"id",r.id}, {"started",r.started}, {"channel",r.channel}, {"title",r.title},
-					{"status",r.status}, {"folder",r.folder}, {"file",r.file}});
+					{"status",r.status}, {"folder",r.folder}, {"file",r.file},
+					{"channel_url",r.channel_url}, {"note",r.note}});
 			return data;
 		}
 
@@ -127,6 +137,11 @@ namespace live_watch
 				recording r {item.at("id"), item.at("started"), item.at("channel"), item.at("title"),
 					item.at("status"), item.at("folder"), item.at("file")};
 				if(!valid_id(r.id) || !known.insert(r.id).second) return;
+				// Older rows have no channel URL. Never infer one from a display name.
+				if(auto url = item.find("channel_url"); url != item.end() && url->is_string())
+					r.channel_url = queue_channel::web_link(url->get_ref<const std::string &>(), true);
+				if(auto note = item.find("note"); note != item.end() && note->is_string())
+					r.note = note->get<std::string>();
 				if(r.active()) { r.status = "Interrupted"; interrupted = true; }
 				restored.push_back(std::move(r));
 			}

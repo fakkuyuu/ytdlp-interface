@@ -180,14 +180,15 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 	themed_form fm {nullptr, *this, {}, nana::appear::decorate<nana::appear::sizable>{}};
 	fm.caption("Live watch - YouTube");
 	fm.bgcolor(theme::fmbg);
-	fm.center(826, 612);
+	fm.center(826, 636);
 	fm.div(R"(vert margin=16
 		<live_tabs weight=28><weight=10>
 		<watchpage vert
 		<weight=28 <prompt weight=178><input><weight=8><addbtn weight=100>>
 		<weight=12><channels><weight=8>
-		<weight=30 <pausebtn weight=105><weight=8><removebtn weight=92><weight=8><checkbtn weight=110><weight=14><channelurl>>
-		<weight=10><detail weight=42>
+		<weight=30 <gochannel weight=128><weight=8><gostreams weight=122><weight=8><govideo weight=136>
+		<><checkbtn weight=110><weight=8><pausebtn weight=94><weight=8><removebtn weight=92>>
+		<weight=6><channelurl weight=22><detail weight=42>
 		<weight=8><weight=26 <folderlabel weight=90><folder><weight=10><browse weight=90><weight=8><openbtn weight=85>>
 		<weight=12><weight=26 <every weight=78><duration weight=60><weight=7><unit weight=62><applybtn weight=75>
 		<weight=14><beginning weight=225><weight=10><cookies>>
@@ -196,9 +197,9 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 		>
 		<historypage vert
 			<history_summary weight=27><weight=6><history_rows><weight=6><history_info weight=36><weight=8>
-			<weight=30 <history_add weight=142><weight=6><history_dl weight=125><weight=15>
-			<history_video weight=120><weight=6><history_dir weight=120><weight=6><history_copy weight=108>
-			<><history_remove weight=95>>
+			<weight=30 <history_add weight=122><weight=6><history_dl weight=100><weight=12>
+			<history_video weight=102><weight=6><history_channel weight=120><weight=6><history_dir weight=104>
+			<weight=6><history_copy weight=95><><history_remove weight=86>>
 		>
 		<weight=12><weight=32 <hint><weight=10><closebtn weight=92>>)");
 	nana::tabbar<int> tabs {fm};
@@ -224,6 +225,7 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 	duration.caption(std::to_string(watch.cfg.interval));
 	duration.tooltip("15 to 86400 seconds. Click Set to apply.");
 	::widgets::Button add {fm, "Add"}, pause {fm, "Pause"}, remove {fm, "Remove"},
+		gochannel {fm, "Open channel"}, gostreams {fm, "Open streams"}, govideo {fm, "Open video"},
 		check {fm, "Check now"}, browse {fm, "Change..."}, open {fm, "Open"},
 		apply {fm, "Set"}, closebtn {fm, "Close"};
 	::widgets::cbox beginning {fm, "Try from start, then live edge"}, cookies {fm, "Use cookies for checks"};
@@ -256,6 +258,7 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 	hint.caption("Monitoring continues while the app is open. Enabled channels resume on next launch.");
 	::widgets::Listbox list {fm};
 	list.enable_single(true, false);
+	list.set_deselect([](nana::mouse btn) { return btn == nana::mouse::left_button; });
 	list.sortable(false);
 	list.append_header("Channel", util::scale(198));
 	list.append_header("State", util::scale(108));
@@ -328,10 +331,63 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 		auto sel = list.selected();
 		return sel.empty() ? SIZE_MAX : sel.front().item;
 	};
+	auto selected_link = [&]() -> std::string {
+		auto pos = selected();
+		return pos < watch.cfg.channels.size() ? watch.cfg.channels[pos].url : std::string{};
+	};
+	auto open_link = [&](const std::string &url) {
+		if(url.empty()) return;
+		auto target = live_watch::wide(url);
+		if(reinterpret_cast<INT_PTR>(ShellExecuteW(owner, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+			warn(L"Cannot open the link in your browser.");
+	};
+	auto update_links = [&] {
+		const auto url = selected_link();
+		const auto video = watch.video_link(url);
+		gochannel.enabled(!url.empty());
+		gostreams.enabled(!url.empty());
+		govideo.enabled(!video.empty());
+		const std::string text = !video.empty() && !watch.recordings(url) ? "Open last video" : "Open video";
+		if(govideo.caption() != text) govideo.caption(text);
+	};
+	gochannel.tooltip("Open the selected channel in your browser. You can also double-click the row.");
+	gostreams.tooltip("Show this channel's live, upcoming and past streams on YouTube.");
+	govideo.tooltip("Open the current recording or the last watched video, even if saving failed.");
+	gochannel.events().click([&] { open_link(selected_link()); });
+	gostreams.events().click([&] {
+		auto url = selected_link();
+		if(!url.empty()) open_link(url + "/streams");
+	});
+	govideo.events().click([&] { open_link(watch.video_link(selected_link())); });
+	list.events().selected([&] { update_links(); });
+	list.events().dbl_click([&](const nana::arg_mouse &arg) {
+		auto hit = list.cast(arg.pos);
+		if(arg.is_left_button() && !hit.empty() && !hit.is_category() && hit.item < watch.cfg.channels.size())
+			open_link(watch.cfg.channels[hit.item].url);
+	});
+	list.events().mouse_up([&](const nana::arg_mouse &arg) {
+		if(arg.button != nana::mouse::right_button) return;
+		auto hit = list.cast(arg.pos);
+		if(hit.empty() || hit.is_category() || hit.item >= watch.cfg.channels.size()) return;
+		list.at(hit).select(true);
+		const auto url = watch.cfg.channels[hit.item].url;
+		const auto video = watch.video_link(url);
+		// Capture the exact broadcast before entering the menu's nested event loop.
+		std::string target;
+		::widgets::Menu menu;
+		menu.item_pixels(24);
+		menu.append("Open channel", [&](nana::menu::item_proxy) { target = url; });
+		menu.append("Open streams", [&](nana::menu::item_proxy) { target = url + "/streams"; });
+		menu.append(!watch.recordings(url) && !video.empty() ? "Open last video" : "Open video",
+			[&](nana::menu::item_proxy) { target = video; }).enabled(!video.empty());
+		menu.popup_await(list, arg.pos.x, arg.pos.y);
+		open_link(target);
+	});
 	auto refresh = [&] {
 		const auto &channels = watch.cfg.channels;
 		auto pos = selected();
 		const bool valid = pos < channels.size();
+		update_links();
 		pause.enabled(valid);
 		remove.enabled(valid);
 		check.enabled(valid && channels[pos].enabled && !watch.scanning(channels[pos].url));
@@ -339,6 +395,7 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 		if(!valid)
 		{
 			channelurl.caption("");
+			detail.tooltip("");
 			detail.caption(channels.empty() ? "Add a YouTube channel to start monitoring." : "Select a channel for details.");
 		}
 		for(size_t i = 0; i < channels.size(); ++i)
@@ -347,13 +404,20 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 			auto &s = watch.rows[c.url];
 			auto rec = watch.activity(c.url);
 			std::string mode = !rec.empty() ? (rec.starts_with("REC") ? "Recording" : rec.starts_with("Stopping") ? "Stopping" : "Starting") :
-				!c.enabled ? "Paused" : watch.scanning(c.url) ? "Checking..." : s.error ? "Retrying" : "Watching";
+				!c.enabled ? "Paused" : watch.scanning(c.url) ? "Checking..." : s.error ? "Error" : "Watching";
 			auto info = rec.empty() ? s.detail : rec;
+			if(info.empty() && i == pos)
+				if(auto r = watch.log.latest(c.url))
+					info = r->status + "  " + r->note + "  " + r->title;
 			if(info.empty()) info = c.enabled ? "Waiting for a live stream" : "";
 			if(i == pos)
 			{
 				channelurl.caption(c.url);
-				detail.caption(info);
+				if(detail.caption() != info)
+				{
+					detail.caption(info);
+					detail.tooltip(info);
+				}
 			}
 			auto item = list.at(0).at(i);
 			const auto name = s.name.empty() ? c.url.substr(c.url.find(".com/") + 5) : s.name;
@@ -449,6 +513,9 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 	fm["input"] << input;
 	fm["addbtn"] << add;
 	fm["channels"] << list;
+	fm["gochannel"] << gochannel;
+	fm["gostreams"] << gostreams;
+	fm["govideo"] << govideo;
 	fm["channelurl"] << channelurl;
 	fm["pausebtn"] << pause;
 	fm["removebtn"] << remove;

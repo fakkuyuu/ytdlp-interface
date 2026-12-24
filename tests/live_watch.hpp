@@ -46,12 +46,89 @@ inline void test_live_history()
 	output.parse_output(R"json(LW_TITLE:"A \"quoted\" name")json");
 	assert(output.file == "D:\\Live\\日本語\\my file.mkv");
 	assert(output.channel_name == "テスト" && output.recorded_title == "A \"quoted\" name");
+	output.file = "tests/live_watch.hpp";
+	output.inspect_file();
+	assert(output.file_bytes > 0);
+	output.file = "tests/does-not-exist.mkv";
+	output.inspect_file();
+	assert(output.file_bytes == 0);
+
+	auto legacy = restored.encode();
+	legacy.at(0).erase("channel_url");
+	legacy.at(0).erase("note");
+	again.restore(legacy);
+	assert(!again.unreadable && again.items.front().channel_url.empty());
+	legacy.at(0)["channel_url"] = "file:///not-a-channel";
+	again.restore(legacy);
+	assert(!again.unreadable && again.items.front().channel_url.empty());
+}
+
+inline void test_watch_results()
+{
+	using namespace live_watch;
+	auto simulate = [](bool fail_first, bool opened, bool ok, bool marker, uintmax_t size, std::string expected) {
+		monitor m;
+		m.cfg.add("@test");
+		const auto url = m.cfg.channels.front().url;
+		const std::string id = "a0123456789";
+		const auto link = video_url(id);
+		std::promise<result> reply;
+		token state;
+		auto tick = [&](int t) {
+			m.tick(instant{} + seconds(t), "13:28:00", [&](const request &, token s) {
+				state = s;
+				reply = std::promise<result>{};
+				return reply.get_future();
+			});
+		};
+		tick(0);
+		assert(m.video_link(url).empty());
+		result page;
+		page.ok = true;
+		page.live.push_back({id, "Live"});
+		reply.set_value(page);
+		tick(1);
+		assert(m.video_link(url) == link);
+		if(fail_first)
+		{
+			result failed;
+			failed.error = "test diagnostic";
+			state->opened = true;
+			reply.set_value(failed);
+			tick(2);
+			assert(m.video_link(url) == link && m.activity(url).find("(retry)") != std::string::npos);
+		}
+		result final;
+		final.ok = ok;
+		final.saved = marker;
+		final.file_bytes = size;
+		state->opened = opened;
+		reply.set_value(final);
+		tick(3);
+		assert(!m.recordings() && m.video_link(url) == link && m.video_link(normalize("@other")).empty());
+		assert(m.rows[url].detail.starts_with(expected) && m.log.items.front().status == expected);
+		assert(m.seen(id) == marker && !m.log.items.front().note.empty());
+		if(fail_first) assert(m.rows[url].detail.find("test diagnostic") != std::string::npos);
+		assert(m.log.encode().dump().find("test diagnostic") == std::string::npos);
+		monitor restored;
+		restored.log.restore(m.log.encode());
+		assert(restored.video_link(url) == link && restored.log.encode() == m.log.encode());
+	};
+	simulate(true, false, true, false, 0, "Unverified");
+	simulate(false, false, true, false, 0, "Not started");
+	simulate(false, true, true, false, 0, "Unverified");
+	simulate(false, true, true, true, 0, "Unverified");
+	simulate(false, true, true, true, 50000, "Saved");
+	simulate(true, true, true, true, 4200000, "Saved (retry)");
+	simulate(true, false, false, false, 0, "Failed");
+	simulate(false, true, false, true, 20000, "File + error");
 }
 
 inline void test_live_watch()
 {
 	using namespace live_watch;
 	test_live_history();
+	test_watch_results();
 	settings cfg;
 	assert(cfg.interval == 60 && cfg.from_start && !cfg.scan_cookies);
 	cfg.folder = "C:\\Live test\\録画";
@@ -181,10 +258,11 @@ inline void test_live_watch()
 	result done;
 	done.ok = done.saved = true;
 	done.file = "D:\\custom\\test.mkv";
+	done.file_bytes = 1234567;
 	replies[3]->set_value(done);
 	tick(62);
 	assert(m.recordings() == 0 && m.dirty);
-	assert(m.log.items.size() == 1 && m.log.items[0].file == done.file && m.log.items[0].status == "Saved");
+	assert(m.log.items.size() == 1 && m.log.items[0].file == done.file && m.log.items[0].status == "Saved (retry)");
 	m.log.remove({page.live.front().id});
 	assert(m.log.items.empty() && m.seen(page.live.front().id));
 	monitor restored;

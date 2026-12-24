@@ -10,7 +10,7 @@ namespace live_watch
 	// history when its revision changes, and keep selections by video ID.
 	class history_view
 	{
-		enum class action { add, download, video, folder, copy, remove };
+		enum class action { add, download, video, channel, folder, copy, remove };
 		HWND owner;
 		monitor &watch;
 		DWORD &copied_sequence;
@@ -18,7 +18,7 @@ namespace live_watch
 		std::function<std::string(const std::vector<std::string> &, bool)> enqueue;
 		::widgets::Listbox table;
 		::widgets::Label summary, info;
-		::widgets::Button add, download, video, folder, copy, remove;
+		::widgets::Button add, download, video, channel, folder, copy, remove;
 		std::vector<recording> visible;
 		size_t displayed = SIZE_MAX;
 		bool rebuilding = false, busy = false;
@@ -37,6 +37,7 @@ namespace live_watch
 			const auto rows = selected();
 			const bool any = !rows.empty();
 			for(auto button : {&add,&download,&video,&folder,&copy}) button->enabled(any);
+			channel.enabled(any && std::all_of(rows.begin(), rows.end(), [](const auto &r){return !r.channel_url.empty();}));
 			remove.enabled(any && !watch.log.unreadable &&
 				std::none_of(rows.begin(), rows.end(), [](const auto &r){ return r.active(); }));
 			if(watch.log.unreadable)
@@ -48,19 +49,26 @@ namespace live_watch
 			else
 			{
 				const auto &r = rows.front();
-				info.caption(r.url() + (r.file.empty() ? "" : "     " + r.file));
+				info.caption((r.note.empty() ? "" : r.note + "     ") + r.url() + (r.file.empty() ? "" : "     " + r.file));
 			}
 			info.tooltip(info.caption());
 		}
 
-		void open_selected(const std::vector<recording> &rows, bool folders)
+		void open_selected(const std::vector<recording> &rows, action what)
 		{
 			namespace fs = std::filesystem;
 			std::set<std::wstring> targets;
 			size_t failed = 0;
 			for(const auto &r : rows)
 			{
-				if(!folders)
+				if(what == action::channel)
+				{
+					auto url = queue_channel::web_link(r.channel_url, true);
+					if(!url.empty()) targets.insert(wide(url));
+					else ++failed;
+					continue;
+				}
+				if(what == action::video)
 				{
 					if(valid_id(r.id)) targets.insert(wide(r.url()));
 					continue;
@@ -79,7 +87,8 @@ namespace live_watch
 			}
 			if(targets.size() > 1)
 			{
-				auto msg = L"Open " + std::to_wstring(targets.size()) + (folders ? L" folders?" : L" videos in your browser?");
+				auto msg = L"Open " + std::to_wstring(targets.size()) + (what == action::folder ? L" folders?" :
+					what == action::channel ? L" channels in your browser?" : L" videos in your browser?");
 				if(MessageBoxW(owner, msg.c_str(), L"Recording history",
 					MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
 			}
@@ -135,7 +144,7 @@ namespace live_watch
 				watch.log = std::move(next);
 				return;
 			}
-			open_selected(rows, what == action::folder);
+			open_selected(rows, what);
 		}
 
 		void run(action what)
@@ -170,6 +179,8 @@ namespace live_watch
 			append("Download", action::download);
 			menu.append_splitter();
 			append("Open video", action::video);
+			menu.append("Open channel", [&](nana::menu::item_proxy) { choice = action::channel; })
+				.enabled(std::all_of(rows.begin(), rows.end(), [](const auto &r){ return !r.channel_url.empty(); }));
 			append("Open folder", action::folder);
 			append("Copy URL", action::copy);
 			menu.append_splitter();
@@ -185,25 +196,28 @@ namespace live_watch
 			std::function<std::string(const std::vector<std::string> &, bool)> fn)
 			: owner(fm.native_handle()), watch(watcher), copied_sequence(sequence), path(file), enqueue(std::move(fn)),
 			  table(fm), summary(fm, ""), info(fm, ""), add(fm, "Add to queue", true), download(fm, "Download", true),
-			  video(fm, "Open video", true), folder(fm, "Open folder", true), copy(fm, "Copy URL", true), remove(fm, "Remove", true)
+			  video(fm, "Open video", true), channel(fm, "Open channel", true),
+			  folder(fm, "Open folder", true), copy(fm, "Copy URL", true), remove(fm, "Remove", true)
 		{
 			summary.text_align(nana::align::left, nana::align_v::center);
 			info.text_align(nana::align::left, nana::align_v::center);
 			table.sortable(false);
 			table.append_header("Started (local)", util::scale(154));
 			table.append_header("Channel", util::scale(168));
-			table.append_header("Title", util::scale(330));
-			table.append_header("Result", util::scale(108));
+			table.append_header("Title", util::scale(312));
+			table.append_header("Result", util::scale(126));
 			table.scheme().item_height_ex = 7;
 			table.set_deselect([](nana::mouse btn) { return btn == nana::mouse::left_button; });
 			table.events().selected([this] { update_selection(); });
 			table.events().mouse_up([this](const nana::arg_mouse &arg) { context_menu(arg); });
 			add.tooltip("Add without starting, even if Start downloads on add is enabled.");
 			download.tooltip("Use normal queue settings and download as soon as a slot is free.");
+			channel.tooltip("Open the watched channel. Older recordings may have no channel link.");
 			remove.tooltip("Remove history entries only. Keep all recordings on disk.");
 			add.events().click([this] { run(action::add); });
 			download.events().click([this] { run(action::download); });
 			video.events().click([this] { run(action::video); });
+			channel.events().click([this] { run(action::channel); });
 			folder.events().click([this] { run(action::folder); });
 			copy.events().click([this] { run(action::copy); });
 			remove.events().click([this] { run(action::remove); });
@@ -213,6 +227,7 @@ namespace live_watch
 			fm["history_add"] << add;
 			fm["history_dl"] << download;
 			fm["history_video"] << video;
+			fm["history_channel"] << channel;
 			fm["history_dir"] << folder;
 			fm["history_copy"] << copy;
 			fm["history_remove"] << remove;
@@ -231,7 +246,7 @@ namespace live_watch
 			for(const auto &r : visible)
 			{
 				table.at(0).append({r.started.empty() ? "-" : r.started, r.channel.empty() ? "-" : r.channel,
-					r.title.empty() ? r.id : r.title, r.status});
+					r.title.empty() ? r.id : r.title, r.status == "Ended" ? "Unverified" : r.status});
 				if(keep.contains(r.id)) table.at(0).back().select(true);
 			}
 			table.auto_draw(true);

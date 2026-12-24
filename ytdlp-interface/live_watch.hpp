@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <charconv>
+#include <filesystem>
 #include <future>
 #include <functional>
 #include <list>
@@ -98,9 +99,27 @@ namespace live_watch
 	struct result
 	{
 		bool ok = false, saved = false;
+		uintmax_t file_bytes = 0;
 		std::string error, channel_name, file, recorded_title;
 		std::vector<stream> live;
 		unsigned entries = 0;
+
+		// Check the final media file on the worker, never on the GUI timer.
+		// after_move by itself cannot tell us that the target is still there.
+		void inspect_file()
+		{
+			file_bytes = 0;
+			if(file.empty()) return;
+			try
+			{
+				std::error_code ec;
+				const std::filesystem::path path(std::u8string(file.begin(), file.end()));
+				if(!std::filesystem::is_regular_file(path, ec)) return;
+				const auto size = std::filesystem::file_size(path, ec);
+				if(!ec) file_bytes = size;
+			}
+			catch(const std::exception &) {}
+		}
 
 		void parse_output(const std::string &line)
 		{
@@ -151,6 +170,8 @@ namespace live_watch
 		// A fallback belongs to the same recording, even if the user has
 		// selected a different profile since the first attempt.
 		std::optional<live_arguments> profile = std::nullopt;
+		// Keep stderr only in memory. It can contain private URLs and paths.
+		std::string first_error;
 		bool scan() const { return video.id.empty(); }
 		std::vector<std::string> args(const tools &bin, const settings &cfg) const
 		{
@@ -207,6 +228,7 @@ namespace live_watch
 	{
 		instant due {};
 		std::string name, checked, detail;
+		std::string last_id, last_result;
 		bool error = false;
 	};
 	struct job
@@ -255,6 +277,16 @@ namespace live_watch
 		{
 			return std::any_of(jobs.begin(), jobs.end(), [&](auto &j){ return j.req.scan() && j.req.url == url; });
 		}
+		std::string video_link(const std::string &url) const
+		{
+			// Match the first recording shown in activity(), including a retry.
+			for(auto &j : jobs) if(!j.req.scan() && j.req.url == url)
+				return video_url(j.req.video.id);
+			if(auto row = rows.find(url); row != rows.end() && !row->second.last_id.empty())
+				return video_url(row->second.last_id);
+			if(auto r = log.latest(url)) return r->url();
+			return {};
+		}
 		std::string activity(const std::string &url) const
 		{
 			for(auto &j : jobs) if(!j.req.scan() && j.req.url == url)
@@ -263,6 +295,7 @@ namespace live_watch
 				auto n = recordings(url);
 				std::string mode = j.state->opened ? "REC " : "Starting ";
 				mode += j.req.from_start ? "from start" : "from now";
+				if(!j.req.first_error.empty()) mode += " (retry)";
 				if(n > 1) mode += " x" + std::to_string(n);
 				if(auto bytes = j.state->bytes.load()) mode += "  " + std::to_string(bytes / 1048576) + " MiB";
 				return mode + "  " + j.req.video.title;
@@ -305,6 +338,17 @@ namespace live_watch
 				try { out = j.done.get(); }
 				catch(...) { out.error = "Worker failed"; }
 				auto &row = rows[r.url];
+				const bool retry = !r.first_error.empty();
+				auto finish = [&](std::string state, std::string note, std::string error = {}) {
+					log.finish(r.video.id, state, out.file, out.channel_name, out.recorded_title, note);
+					row.last_id = r.video.id;
+					row.last_result = state + "  " + stamp + "  " + note;
+					if(retry) row.last_result += "  From start: " + r.first_error;
+					if(!error.empty()) row.last_result += "  " + error;
+					row.last_result += "  " + r.video.title;
+					row.detail = row.last_result;
+					row.error = !out.ok;
+				};
 				if(r.scan())
 				{
 					row.checked = stamp;
@@ -315,7 +359,7 @@ namespace live_watch
 						row.detail = "Check failed: " + out.error;
 						continue;
 					}
-					if(row.detail.starts_with("Check failed:")) { row.detail.clear(); row.error = false; }
+					if(row.detail.starts_with("Check failed:")) { row.detail = row.last_result; row.error = false; }
 					if(!out.entries && row.detail.empty()) row.detail = "No streams listed";
 					if(out.entries && row.detail == "No streams listed") row.detail.clear();
 					for(auto &v : out.live)
@@ -324,32 +368,43 @@ namespace live_watch
 						start({r.url, v, cfg.from_start && !current_only.contains(v.id), cfg.custom}, launch);
 						log.begin({v.id, date_time.empty() ? stamp : date_time,
 							row.name.empty() ? r.url.substr(r.url.find(".com/") + 5) : row.name,
-							v.title, "Recording", cfg.folder, {}});
+							v.title, "Recording", cfg.folder, {}, r.url, {}});
 						row.error = false;
 						row.detail = v.title;
 					}
 				}
-				else if(out.ok && out.saved)
+				else if(out.saved && (out.ok || out.file_bytes))
 				{
-					log.finish(r.video.id, "Saved", out.file, out.channel_name, out.recorded_title);
+					std::string note = retry ? "From start failed. Retried from now. " : "";
+					if(out.file_bytes)
+					{
+						note += out.file_bytes < 1048576 ? std::to_string(out.file_bytes) + " bytes" :
+							std::to_string(out.file_bytes / 1048576) + " MiB";
+						finish(!out.ok ? "File + error" : retry ? "Saved (retry)" : "Saved", note, out.error);
+					}
+					else finish("Unverified", note + "yt-dlp reported a save but the file was missing, empty or unreadable.");
+					// Preserve the existing duplicate guard for yt-dlp's save marker.
 					saved.push_back(r.video.id);
 					if(saved.size() > 512) saved.erase(saved.begin());
 					current_only.erase(r.video.id);
 					dirty = true;
-					row.detail = "Saved " + stamp + "  " + r.video.title;
-					row.error = false;
 				}
 				else if(r.from_start && !out.ok)
 				{
 					current_only.insert(r.video.id);
-					start({r.url, r.video, false, r.profile}, launch);
+					start({r.url, r.video, false, r.profile, out.error.empty() ? "Recording failed" : out.error}, launch);
 					row.detail = "Retrying from now: " + out.error;
 				}
 				else
 				{
-					log.finish(r.video.id, out.ok ? "Ended" : "Failed", out.file, out.channel_name, out.recorded_title);
-					row.error = !out.ok;
-					row.detail = out.ok ? "No longer live" : "Recording failed: " + out.error;
+					std::string note = retry ? "From start failed. " : "";
+					if(!out.ok)
+						finish("Failed", note + (retry ? "Retry failed. " : "") + "Check for partial files.", out.error);
+					else if(retry || j.state->opened)
+						finish("Unverified", note + (retry ? "Retry ended without a confirmed save." :
+							"No save confirmation. Check for partial files."));
+					else
+						finish("Not started", "Skipped before download. Stream may have ended or been filtered.");
 					// Never loop on a stale URL: resume only after another live result.
 				}
 			}
