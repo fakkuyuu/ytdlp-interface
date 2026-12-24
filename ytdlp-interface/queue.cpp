@@ -229,6 +229,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 	using namespace nana;
 
 	std::wstring url_of_item_to_delete;
+	std::vector<std::string> watch_links;
 	::widgets::Menu m;
 	m.item_pixels(24);
 	auto sel {lbq.selected()};
@@ -720,9 +721,9 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 			for(const auto &link : channels.links) links.push_back(queue_columns::wide(link));
 			open_links(links, true, channels.missing);
 		}).enabled(!selected_channels().links.empty());
-		m.append(multiple ? "Watch channels live..." : "Watch channel live...", [this, selected_channels](menu::item_proxy)
+		m.append(multiple ? "Watch channels live..." : "Watch channel live...", [&watch_links, selected_channels](menu::item_proxy)
 		{
-			fm_live(selected_channels().links);
+			watch_links = selected_channels().links;
 		}).enabled(!selected_channels().links.empty());
 		m.append(multiple ? "Copy URLs" : "Copy URL", [this, urls](menu::item_proxy)
 		{
@@ -832,6 +833,8 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 	m.popup_await(lbq, x, y);
 	queue_menu_open = false;
 	vidsel_item.m = nullptr;
+	// Allow the queue timer to start downloads while the Live watch dialog is open.
+	if(!watch_links.empty()) fm_live(watch_links);
 	return url_of_item_to_delete;
 }
 

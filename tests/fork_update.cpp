@@ -19,6 +19,7 @@ int main(int argc, char **argv)
 			return std::find(received.begin(), received.end(), s) != received.end();
 		};
 		const bool scan = has("--dump-json");
+		if(has("after_move:LW_FILE:%(filepath)j") == scan) return 12;
 		if(has("--sleep-interval") || has("--max-sleep-interval") || has("[fixture]")) return 10;
 		for(auto option : {"--write-subs", "en,ja,live_chat", "bv[height<=720]+ba/b", "Test path/%(title)s.%(ext)s"})
 			if(has(option) == scan) return 11;
@@ -37,6 +38,10 @@ int main(int argc, char **argv)
 			}
 			if(token == "--no-live-from-start")
 			{
+				std::cout << R"test(LW_CHANNEL:"Test channel"
+LW_TITLE:"A test stream"
+LW_FILE:"D:\\Custom path\\test.mkv"
+)test";
 				std::cout << "LW_OPEN:0123456789_\nLW_BYTES:12345\nLW_SAVED:0123456789_" << std::endl;
 				return 0;
 			}

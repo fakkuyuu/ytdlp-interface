@@ -121,6 +121,7 @@ namespace live_watch
 			{
 				if(line == "LW_OPEN:" + req.video.id) state->opened = true;
 				if(line == "LW_SAVED:" + req.video.id) out.saved = true;
+				if(line.starts_with("LW_")) out.parse_output(line);
 				if(line.starts_with("LW_BYTES:"))
 				{
 					uint64_t count = 0;

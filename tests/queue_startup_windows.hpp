@@ -87,7 +87,8 @@ inline void test_startup_windows(const std::filesystem::path &root)
 			++probes;
 			const auto current = read_json(settings);
 			complete = current.contains("unfinished_queue_items") && current.at("unfinished_queue_items") == urls;
-			if(early ? probes >= 3 : complete && fs::exists(root / "live-saved.json")) break;
+			if(early ? probes >= 3 : complete && fs::exists(root / "live-saved.json") &&
+				read_json(root / "live-history.json").dump().find("\"Saved\"") != std::string::npos) break;
 		}
 		std::cout << "Windows GUI startup: early=" << early << ", complete=" << complete <<
 			", elapsed_ms=" << GetTickCount64()-begin << ", probes=" << probes << ", max_WM_NULL_ms=" << slowest << std::endl;
@@ -95,6 +96,33 @@ inline void test_startup_windows(const std::filesystem::path &root)
 		if(!early)
 		{
 			assert(read_json(root / "live-saved.json") == json::array({"0123456789_"}));
+			const auto records = read_json(root / "live-history.json");
+			assert(records.size() == 1 && records[0].at("id") == "0123456789_");
+			assert(records[0].at("channel") == "Test channel" && records[0].at("title") == "A test stream");
+			assert(records[0].at("file") == "D:\\Custom path\\test.mkv" && !records[0].at("started").empty());
+			// Open the actual history tab and close it without adding any rows.
+			assert(PostMessageW(window.hwnd, WM_KEYDOWN, VK_F8, 1));
+			window_info dialog {pi.dwProcessId, nullptr};
+			const auto start_history = GetTickCount64();
+			while(GetTickCount64() - start_history < 10000 && !dialog.hwnd)
+			{
+				Sleep(50);
+				EnumWindows([](HWND w, LPARAM param) -> BOOL {
+					auto &info = *reinterpret_cast<window_info *>(param);
+					DWORD pid = 0;
+					GetWindowThreadProcessId(w, &pid);
+					if(pid != info.pid || !IsWindowVisible(w)) return TRUE;
+					wchar_t name[128] {};
+					GetWindowTextW(w, name, 128);
+					if(std::wstring_view(name) != L"Live watch - YouTube") return TRUE;
+					info.hwnd = w;
+					return FALSE;
+				}, reinterpret_cast<LPARAM>(&dialog));
+			}
+			assert(dialog.hwnd && PostMessageW(dialog.hwnd, WM_CLOSE, 0, 0));
+			for(unsigned n = 0; n < 150 && IsWindow(dialog.hwnd); ++n) Sleep(50);
+			assert(!IsWindow(dialog.hwnd) && IsWindow(window.hwnd));
+			std::cout << "Recording history: one saved row, actual path, F8 dialog, unchanged 130-row queue OK" << std::endl;
 			std::cout << "Live watch: clean probe, custom arguments, skip sleep, from-start fallback and saved ID OK" << std::endl;
 		}
 		assert(PostMessageW(window.hwnd, WM_CLOSE, 0, 0));

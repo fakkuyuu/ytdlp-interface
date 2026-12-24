@@ -6,9 +6,52 @@
 #include "../ytdlp-interface/live_win.hpp"
 #endif
 
+inline void test_live_history()
+{
+	using namespace live_watch;
+	const std::string id = "0123456789_";
+	const std::string link = "https://www.youtube.com/watch?v=" + id;
+	assert(queue_video_id(link + "&t=30") == id && video_url(id) == link);
+	assert(queue_video_id("https://youtu.be/" + id + "?t=60") == id);
+	assert(queue_video_id("https://youtube.com/live/" + id) == id);
+	assert(queue_video_id(link + "&list=PL123").empty());
+	assert(queue_video_id("https://example.org/watch?v=" + id).empty());
+	assert(video_url("../bad").empty());
+	recording_history book;
+	book.import_ids(json::array({id,id,"invalid",nullptr}));
+	assert(book.items.size() == 1 && book.items[0].url() == link && book.items[0].started.empty());
+	book.begin({"aaaaaaaaaaa","2026-01-01 01:01","テスト","タイトル","Recording","D:\\Live",{}});
+	book.begin({"bbbbbbbbbbb","2026-01-01 01:02","Test","Title","Recording","D:\\Live",{}});
+	book.finish("bbbbbbbbbbb", "Failed");
+	book.remove({id,"aaaaaaaaaaa","bbbbbbbbbbb"});
+	assert(book.items.size() == 1 && book.items.front().active());
+	recording_history restored;
+	restored.restore(book.encode());
+	assert(!restored.unreadable && restored.items.size() == 1 && restored.items[0].status == "Interrupted");
+	restored.begin(book.items.front());
+	assert(restored.items.size() == 1 && restored.items.front().active());
+	restored.finish("aaaaaaaaaaa","Saved","D:\\Live\\日本語\\test.mkv");
+	recording_history again;
+	again.restore(restored.encode());
+	assert(again.encode() == restored.encode() && !again.unreadable);
+	again.remove({"aaaaaaaaaaa"});
+	assert(again.encode().empty() && again.dirty);
+	again.restore(json::array({json{{"id","invalid"}}}));
+	assert(again.unreadable);
+
+	result output;
+	output.parse_output(R"json(LW_FILE:"D:\\Live\\日本語\\my file.mkv")json");
+	output.parse_output("LW_FILE:bad json");
+	output.parse_output(R"json(LW_CHANNEL:"テスト")json");
+	output.parse_output(R"json(LW_TITLE:"A \"quoted\" name")json");
+	assert(output.file == "D:\\Live\\日本語\\my file.mkv");
+	assert(output.channel_name == "テスト" && output.recorded_title == "A \"quoted\" name");
+}
+
 inline void test_live_watch()
 {
 	using namespace live_watch;
+	test_live_history();
 	settings cfg;
 	assert(cfg.interval == 60 && cfg.from_start && !cfg.scan_cookies);
 	cfg.folder = "C:\\Live test\\録画";
@@ -113,6 +156,9 @@ inline void test_live_watch()
 	tick(1);
 	assert(starts.size() == 3 && m.recordings() == 1 && starts[2].from_start);
 	assert(has(starts[2].args(bin, cfg), "--write-subs"));
+	assert(has(starts[2].args(bin, cfg), "after_move:LW_FILE:%(filepath)j"));
+	assert(m.log.items.size() == 1 && m.log.items.front().active() && m.log.items.front().title == "配信");
+	assert(m.log.items.front().channel == "Test" && m.log.items.front().folder == cfg.folder);
 	cfg.custom.text = "--write-thumbnail";
 	m.apply(cfg);
 	result failed;
@@ -121,6 +167,7 @@ inline void test_live_watch()
 	tick(2);
 	assert(starts.size() == 4 && !starts[3].from_start && !starts[3].scan());
 	assert(has(starts[3].args(bin, cfg), "--write-subs") && !has(starts[3].args(bin, cfg), "--write-thumbnail"));
+	assert(m.log.items.size() == 1 && m.log.items.front().active());
 	tokens[3]->opened = true;
 	assert(m.activity(url).starts_with("REC from now"));
 	tick(59);
@@ -133,9 +180,13 @@ inline void test_live_watch()
 	assert(starts.size() == 6 && m.recordings() == 1);
 	result done;
 	done.ok = done.saved = true;
+	done.file = "D:\\custom\\test.mkv";
 	replies[3]->set_value(done);
 	tick(62);
 	assert(m.recordings() == 0 && m.dirty);
+	assert(m.log.items.size() == 1 && m.log.items[0].file == done.file && m.log.items[0].status == "Saved");
+	m.log.remove({page.live.front().id});
+	assert(m.log.items.empty() && m.seen(page.live.front().id));
 	monitor restored;
 	restored.restore_saved(m.history());
 	assert(restored.seen(page.live.front().id));
@@ -151,6 +202,7 @@ inline void test_live_watch()
 	assert(tokens[8]->stop);
 	replies[8]->set_value(failed);
 	tick(122);
+	assert(m.log.items.size() == 1 && m.log.items.front().status == "Stopped");
 	assert(m.recordings() == 0 && starts.size() == 9);
 	tick(180);
 	assert(starts.size() == 10 && starts.back().scan());
@@ -169,5 +221,6 @@ inline void test_live_watch()
 	record.from_start = false;
 	auto second = run(record, record.args(bin,cfg), state);
 	assert(second.ok && second.saved && state->opened && state->bytes == 12345);
+	assert(second.file == "D:\\Custom path\\test.mkv" && second.channel_name == "Test channel");
 #endif
 }

@@ -1,0 +1,139 @@
+#pragma once
+#include "json.hpp"
+#include <algorithm>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <vector>
+
+namespace live_watch
+{
+	inline bool valid_id(std::string_view id)
+	{
+		return id.size() == 11 && id.find_first_not_of(
+			"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") == id.npos;
+	}
+
+	inline std::string video_url(const std::string &id)
+	{
+		return valid_id(id) ? "https://www.youtube.com/watch?v=" + id : "";
+	}
+
+	// Existing queue rows can also have a timestamp or a shortened YouTube URL.
+	// Never substitute a playlist URL for an individual archive.
+	inline std::string queue_video_id(std::string_view url)
+	{
+		if(url.starts_with("https://")) url.remove_prefix(8);
+		else if(url.starts_with("http://")) url.remove_prefix(7);
+		if(url.starts_with("www.")) url.remove_prefix(4);
+		if(url.starts_with("m.")) url.remove_prefix(2);
+		if(url.find("?list=") != url.npos || url.find("&list=") != url.npos) return {};
+		for(auto prefix : {std::string_view("youtube.com/watch?v="), std::string_view("youtu.be/"),
+				std::string_view("youtube.com/live/"), std::string_view("youtube.com/shorts/")})
+		{
+			if(!url.starts_with(prefix)) continue;
+			auto tail = url.substr(prefix.size());
+			auto id = tail.substr(0, tail.find_first_of("?#&/"));
+			if(valid_id(id)) return std::string(id);
+		}
+		return {};
+	}
+
+	struct recording
+	{
+		std::string id, started, channel, title, status, folder, file;
+		bool active() const { return status == "Recording"; }
+		std::string url() const { return video_url(id); }
+	};
+
+	// Separate from the small live-saved.json duplicate guard. Removing a
+	// display row must not trigger a second recording or touch a media file.
+	struct recording_history
+	{
+		std::vector<recording> items; // oldest first
+		size_t revision = 0;
+		bool dirty = false, unreadable = false;
+
+		void changed() { ++revision; dirty = true; }
+
+		void begin(recording entry)
+		{
+			if(!valid_id(entry.id)) return;
+			// One visible entry per broadcast, even after a retry or interruption.
+			std::erase_if(items, [&](const auto &old) { return old.id == entry.id; });
+			items.push_back(std::move(entry));
+			changed();
+		}
+
+		void finish(const std::string &id, const std::string &state, const std::string &file = {},
+			const std::string &channel = {}, const std::string &title = {})
+		{
+			for(auto it = items.rbegin(); it != items.rend(); ++it)
+				if(it->id == id && it->active())
+				{
+					it->status = state;
+					it->file = file;
+					if(!channel.empty()) it->channel = channel;
+					if(!title.empty()) it->title = title;
+					changed();
+					return;
+				}
+		}
+
+		void remove(const std::unordered_set<std::string> &ids)
+		{
+			if(std::erase_if(items, [&](const auto &r) { return !r.active() && ids.contains(r.id); })) changed();
+		}
+
+		void import_ids(const nlohmann::json &ids)
+		{
+			if(!ids.is_array()) return;
+			std::unordered_set<std::string> known;
+			for(const auto &value : ids)
+			{
+				if(!value.is_string()) continue;
+				const auto &id = value.get_ref<const std::string &>();
+				if(valid_id(id) && known.insert(id).second)
+					items.push_back({id, {}, {}, {}, "Saved (ID)", {}, {}});
+			}
+			if(!items.empty()) changed();
+		}
+
+		nlohmann::json encode() const
+		{
+			auto data = nlohmann::json::array();
+			for(const auto &r : items)
+				data.push_back({{"id",r.id}, {"started",r.started}, {"channel",r.channel}, {"title",r.title},
+					{"status",r.status}, {"folder",r.folder}, {"file",r.file}});
+			return data;
+		}
+
+		void restore(const nlohmann::json &data)
+		{
+			// Do not replace a damaged history with an empty list on next tick.
+			unreadable = true;
+			if(!data.is_array()) return;
+			std::vector<recording> restored;
+			std::unordered_set<std::string> known;
+			bool interrupted = false;
+			for(const auto &item : data)
+			{
+				for(auto field : {"id","started","channel","title","status","folder","file"})
+				{
+					auto it = item.find(field);
+					if(it == item.end() || !it->is_string() ||
+						it->get_ref<const std::string &>().find('\0') != std::string::npos) return;
+				}
+				recording r {item.at("id"), item.at("started"), item.at("channel"), item.at("title"),
+					item.at("status"), item.at("folder"), item.at("file")};
+				if(!valid_id(r.id) || !known.insert(r.id).second) return;
+				if(r.active()) { r.status = "Interrupted"; interrupted = true; }
+				restored.push_back(std::move(r));
+			}
+			items = std::move(restored);
+			unreadable = false;
+			dirty = interrupted;
+			++revision;
+		}
+	};
+}

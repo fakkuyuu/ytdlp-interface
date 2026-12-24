@@ -1,5 +1,8 @@
 #pragma once
 #include "live_win.hpp"
+#include "live_history_ui.hpp"
+#include "queue_columns.hpp"
+#include <nana/gui/widgets/tabbar.hpp>
 #include <nana/gui/filebox.hpp>
 
 // Included once, from gui_make.cpp. The main timer keeps watching even when
@@ -20,6 +23,24 @@ void GUI::live_init()
 	if(live_settings_error) btn_live.caption("Live: error");
 	if(fs::exists(root / "live-saved.json", ec))
 		live->restore_saved(queue_storage::read_json(root / "live-saved.json"));
+	auto history_file = root / "live-history.json";
+	if(fs::exists(history_file, ec)) live->log.restore(queue_storage::read_json(history_file));
+	else if(ec) live->log.unreadable = true;
+	else live->log.import_ids(live->history());
+	live_save_log();
+}
+
+void GUI::live_save_log()
+{
+	auto &book = live->log;
+	if(!book.dirty || book.unreadable) return;
+	if(!queue_storage::write_json(confpath.parent_path() / "live-history.json", book.encode()))
+	{
+		tmsg_parent = *this;
+		tmsg_title = "Recording history";
+		tmsg_text = "Could not save recording history. " + queue_storage::error_message();
+	}
+	else book.dirty = false;
 }
 
 void GUI::live_tick()
@@ -48,7 +69,7 @@ void GUI::live_tick()
 			return live_watch::run(req, args, state);
 		});
 	};
-	try { watch.tick(live_watch::clock_type::now(), stamp, launch); }
+	try { watch.tick(live_watch::clock_type::now(), stamp, launch, queue_columns::now()); }
 	catch(const std::exception &) { btn_live.caption("Live: error"); return; }
 	if(watch.dirty)
 	{
@@ -60,6 +81,16 @@ void GUI::live_tick()
 			tmsg_text = "Could not save the list of recorded videos. " + queue_storage::error_message();
 		}
 	}
+	if(watch.log.dirty && !watch.log.unreadable)
+	{
+		// Avoid a busy retry loop if the disk is unavailable.
+		static size_t last_attempt = 0;
+		if(last_attempt != watch.log.revision)
+		{
+			last_attempt = watch.log.revision;
+			live_save_log();
+		}
+	}
 	const auto count = std::count_if(watch.cfg.channels.begin(), watch.cfg.channels.end(), [](auto &c) { return c.enabled; });
 	const auto n = watch.recordings();
 	live_enabled = count || n;
@@ -69,7 +100,67 @@ void GUI::live_tick()
 	if(btn_live.caption() != label) btn_live.caption(label);
 }
 
-void GUI::fm_live(const std::vector<std::string> &links)
+std::string GUI::queue_recordings(const std::vector<std::string> &ids, bool download)
+{
+	if(!queue_loaded || g_exiting || clearing_completed || thr_queue_remove.joinable() ||
+		thr_menu_start_stop.joinable() || queue_menu_open || queue_autostart_pending)
+		return "Queue is busy. Try again shortly.";
+
+	std::map<std::string, std::wstring> existing;
+	for(size_t i = 0; i < lbq.size_categ(); ++i)
+		for(auto item : lbq.at(i))
+		{
+			const auto &url = item.value<lbqval_t>().url;
+			auto id = live_watch::queue_video_id(nana::to_utf8(url));
+			if(!id.empty()) existing.emplace(id, url);
+		}
+
+	// Same queue insertion, metadata, download options and Undo as a paste.
+	// These explicit actions override Start downloads on add only for new rows.
+	auto batch = nlohmann::json::array();
+	size_t skipped = 0, started = 0;
+	lbq.auto_draw(false);
+	for(const auto &id : ids)
+	{
+		if(!live_watch::valid_id(id)) { ++skipped; continue; }
+		auto [pos, inserted] = existing.emplace(id, live_watch::wide(live_watch::video_url(id)));
+		const auto &url = pos->second;
+		if(inserted)
+		{
+			add_url(url, false, false, 0, false, &batch);
+			pending_added_urls.remove(url);
+		}
+		else
+		{
+			auto item = lbq.item_from_value(url);
+			if(!download || item == lbq.empty_item || item.checked() || !bottoms.contains(url) ||
+				bottoms.at(url).started || !queue_columns::waiting_to_download(item.text(3)) ||
+				std::find(pending_added_urls.begin(), pending_added_urls.end(), url) != pending_added_urls.end())
+			{
+				++skipped;
+				continue;
+			}
+		}
+		if(download)
+		{
+			pending_added_urls.push_back(url);
+			++started;
+		}
+	}
+	lbq.auto_draw(true);
+	if(!batch.empty())
+	{
+		record_additions(batch);
+		queue_save();
+		adjust_lbq_headers();
+	}
+	std::string message = download ? "Scheduled for download: " + std::to_string(started) :
+		"Added to queue: " + std::to_string(batch.size());
+	if(skipped) message += "    Already in queue / skipped: " + std::to_string(skipped);
+	return message;
+}
+
+void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 {
 	using ::widgets::theme;
 	live_init();
@@ -89,8 +180,10 @@ void GUI::fm_live(const std::vector<std::string> &links)
 	themed_form fm {nullptr, *this, {}, nana::appear::decorate<nana::appear::sizable>{}};
 	fm.caption("Live watch - YouTube");
 	fm.bgcolor(theme::fmbg);
-	fm.center(826, 576);
+	fm.center(826, 612);
 	fm.div(R"(vert margin=16
+		<live_tabs weight=28><weight=10>
+		<watchpage vert
 		<weight=28 <prompt weight=178><input><weight=8><addbtn weight=100>>
 		<weight=12><channels><weight=8>
 		<weight=30 <pausebtn weight=105><weight=8><removebtn weight=92><weight=8><checkbtn weight=110><weight=14><channelurl>>
@@ -100,7 +193,29 @@ void GUI::fm_live(const std::vector<std::string> &links)
 		<weight=14><beginning weight=225><weight=10><cookies>>
 		<weight=12><weight=27 <argscheck weight=150><argsbox><weight=8><usecurrent weight=105><weight=8><saveargs weight=75>>
 		<weight=6><weight=23 <skipsleep weight=172><argsnote>>
+		>
+		<historypage vert
+			<history_summary weight=27><weight=6><history_rows><weight=6><history_info weight=36><weight=8>
+			<weight=30 <history_add weight=142><weight=6><history_dl weight=125><weight=15>
+			<history_video weight=120><weight=6><history_dir weight=120><weight=6><history_copy weight=108>
+			<><history_remove weight=95>>
+		>
 		<weight=12><weight=32 <hint><weight=10><closebtn weight=92>>)");
+	nana::tabbar<int> tabs {fm};
+	tabs.toolbox(nana::tabbar<int>::kits::close, false);
+	tabs.toolbox(nana::tabbar<int>::kits::list, false);
+	tabs.events().removed([](const nana::arg_tabbar_removed<int> &e) { e.remove = false; });
+	tabs.push_back("Channels");
+	tabs.push_back("Recording history");
+	tabs.bgcolor(theme::fmbg);
+	for(size_t i : {0, 1})
+	{
+		tabs.tab_bgcolor(i, theme::lbbg);
+		tabs.tab_fgcolor(i, theme::lbfg);
+	}
+	fm["live_tabs"] << tabs;
+	live_watch::history_view recordings {fm, watch, live_clipboard, confpath.parent_path() / "live-history.json",
+		[this](const auto &ids, bool download) { return queue_recordings(ids, download); }};
 	::widgets::Label prompt {fm, "Channel URL or @handle"}, folderlabel {fm, "Save to"},
 		every {fm, "Check every"}, unit {fm, "seconds"};
 	::widgets::Textbox input {fm}, duration {fm};
@@ -357,12 +472,22 @@ void GUI::fm_live(const std::vector<std::string> &links)
 	fm["argsnote"] << argsnote;
 	fm["hint"] << hint;
 	fm["closebtn"] << closebtn;
-	fm.collocate();
+	auto switch_page = [&](bool history) {
+		fm.get_place().field_display("watchpage", !history);
+		fm.get_place().field_display("historypage", history);
+		hint.caption(history ? "Remove clears history only. Saved (ID) entries are from earlier versions." :
+			"Monitoring continues while the app is open. Enabled channels resume on next launch.");
+		fm.collocate();
+		if(history) recordings.refresh();
+	};
+	tabs.activated(show_history ? 1 : 0);
+	tabs.events().activated([&](const nana::arg_tabbar<int> &event) { switch_page(event.item_pos == 1); });
+	switch_page(show_history);
 	rebuild(0);
 	if(!links.empty()) add_inputs(links);
 	nana::timer refresh_timer;
 	refresh_timer.interval(std::chrono::milliseconds(500));
-	refresh_timer.elapse([&] { refresh(); });
+	refresh_timer.elapse([&] { if(tabs.activated() == 1) recordings.refresh(); else refresh(); });
 	refresh_timer.start();
 	fm.modality();
 	refresh_timer.stop();

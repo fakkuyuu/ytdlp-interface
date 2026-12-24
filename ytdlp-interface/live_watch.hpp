@@ -1,6 +1,7 @@
 #pragma once
 #include "queue_channel.hpp"
 #include "live_arguments.hpp"
+#include "live_history.hpp"
 #include <atomic>
 #include <chrono>
 #include <charconv>
@@ -20,12 +21,6 @@ namespace live_watch
 	using clock_type = std::chrono::steady_clock;
 	using seconds = std::chrono::seconds;
 	using instant = clock_type::time_point;
-
-	inline bool valid_id(std::string_view id)
-	{
-		return id.size() == 11 && id.find_first_not_of(
-			"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") == id.npos;
-	}
 
 	inline std::string normalize(std::string input)
 	{
@@ -103,9 +98,24 @@ namespace live_watch
 	struct result
 	{
 		bool ok = false, saved = false;
-		std::string error, channel_name;
+		std::string error, channel_name, file, recorded_title;
 		std::vector<stream> live;
 		unsigned entries = 0;
+
+		void parse_output(const std::string &line)
+		{
+			// JSON quoting keeps Windows slashes, spaces and embedded newlines intact.
+			auto read = [&](std::string_view prefix, std::string &dest) {
+				if(!line.starts_with(prefix)) return;
+				auto field = json::parse(line.substr(prefix.size()), nullptr, false);
+				if(!field.is_string()) return;
+				auto value = field.get<std::string>();
+				if(!value.empty() && value != "NA" && value.find('\0') == value.npos) dest = std::move(value);
+			};
+			read("LW_FILE:", file);
+			read("LW_CHANNEL:", channel_name);
+			read("LW_TITLE:", recorded_title);
+		}
 
 		void parse_entry(const std::string &line)
 		{
@@ -178,8 +188,10 @@ namespace live_watch
 				from_start ? "--live-from-start" : "--no-live-from-start",
 				"--encoding", "utf-8", "--newline", "--progress",
 				"--progress-template", "download:LW_BYTES:%(progress.downloaded_bytes)s",
-				"--print", "before_dl:LW_OPEN:%(id)s", "--print", "after_move:LW_SAVED:%(id)s",
-				"--", "https://www.youtube.com/watch?v=" + video.id});
+				"--print", "before_dl:LW_OPEN:%(id)s", "--print", "before_dl:LW_CHANNEL:%(channel)j",
+				"--print", "before_dl:LW_TITLE:%(title)j", "--print", "after_move:LW_FILE:%(filepath)j",
+				"--print", "after_move:LW_SAVED:%(id)s",
+				"--", video_url(video.id)});
 			return a;
 		}
 	};
@@ -219,6 +231,7 @@ namespace live_watch
 		}
 	public:
 		settings cfg;
+		recording_history log;
 		std::map<std::string, status> rows;
 		bool dirty = false;
 		void restore_saved(const json &ids)
@@ -266,12 +279,16 @@ namespace live_watch
 		}
 		void shutdown()
 		{
-			for(auto &j : jobs) j.state->stop = true;
+			for(auto &j : jobs)
+			{
+				j.state->stop = true;
+				if(!j.req.scan()) log.finish(j.req.video.id, "Stopped");
+			}
 			jobs.clear(); // async tasks release their private process trees before returning
 		}
 		~monitor() { shutdown(); }
 
-		void tick(instant now, const std::string &stamp, const launch_fn &launch)
+		void tick(instant now, const std::string &stamp, const launch_fn &launch, const std::string &date_time = {})
 		{
 			for(auto it = jobs.begin(); it != jobs.end();)
 			{
@@ -279,7 +296,11 @@ namespace live_watch
 				auto j = std::move(*it);
 				it = jobs.erase(it);
 				auto &r = j.req;
-				if(j.state->stop || !cfg.enabled(r.url)) continue;
+				if(j.state->stop || !cfg.enabled(r.url))
+				{
+					if(!r.scan()) log.finish(r.video.id, "Stopped");
+					continue;
+				}
 				result out;
 				try { out = j.done.get(); }
 				catch(...) { out.error = "Worker failed"; }
@@ -301,12 +322,16 @@ namespace live_watch
 					{
 						if(seen(v.id)) continue;
 						start({r.url, v, cfg.from_start && !current_only.contains(v.id), cfg.custom}, launch);
+						log.begin({v.id, date_time.empty() ? stamp : date_time,
+							row.name.empty() ? r.url.substr(r.url.find(".com/") + 5) : row.name,
+							v.title, "Recording", cfg.folder, {}});
 						row.error = false;
 						row.detail = v.title;
 					}
 				}
 				else if(out.ok && out.saved)
 				{
+					log.finish(r.video.id, "Saved", out.file, out.channel_name, out.recorded_title);
 					saved.push_back(r.video.id);
 					if(saved.size() > 512) saved.erase(saved.begin());
 					current_only.erase(r.video.id);
@@ -322,6 +347,7 @@ namespace live_watch
 				}
 				else
 				{
+					log.finish(r.video.id, out.ok ? "Ended" : "Failed", out.file, out.channel_name, out.recorded_title);
 					row.error = !out.ok;
 					row.detail = out.ok ? "No longer live" : "Recording failed: " + out.error;
 					// Never loop on a stale URL: resume only after another live result.

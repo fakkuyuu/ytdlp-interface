@@ -62,7 +62,7 @@ void GUI::make_form()
 	plc_queue["btn_qact"] << btn_qact;
 	plc_queue["btn_settings"] << btn_settings;
 	plc_queue["btn_live"] << btn_live;
-	btn_live.tooltip("Monitor YouTube channels and automatically record live streams.");
+	btn_live.tooltip("Watch channels and record live streams. F8 opens Recording history.");
 	btn_live.events().click([this] { fm_live(); });
 
 	apply_theme(::widgets::theme::is_dark());
@@ -326,7 +326,7 @@ void GUI::make_form()
 			return;
 		}
 		g_exiting = true;
-		if(live) live->shutdown();
+		if(live) { live->shutdown(); live_save_log(); }
 		t_load_qitem_data.stop();
 		startup.cancel();
 		for(auto &bottom : bottoms)
@@ -1103,6 +1103,11 @@ void GUI::make_message_handlers()
 
 	msg.make_after(WM_KEYDOWN, [&](UINT, WPARAM wparam, LPARAM, LRESULT *)
 	{
+		if(wparam == VK_F8 && queue_loaded && !g_exiting && !(lparam & (1L << 30)))
+		{
+			fm_live({}, true);
+			return false;
+		}
 		if(wparam == 'S')
 		{
 			if(GetAsyncKeyState(VK_CONTROL) & 0xff00)
@@ -1388,6 +1393,8 @@ void GUI::make_message_handlers()
 		if(queue_loaded && (conf.cb_add_on_focus || conf.add_ad_on_focus))
 		{
 			const auto sequence = GetClipboardSequenceNumber();
+			// Copy URL from history is deliberately independent of Add to queue.
+			if(sequence && sequence == live_clipboard) return false;
 			auto text {util::get_clipboard_text()};
 			if(text.starts_with(L"http://") || text.starts_with(L"https://"))
 			{
