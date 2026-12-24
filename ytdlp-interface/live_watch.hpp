@@ -9,6 +9,7 @@
 #include <future>
 #include <functional>
 #include <list>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -103,6 +104,8 @@ namespace live_watch
 		std::string error, channel_name, file, recorded_title;
 		std::vector<stream> live;
 		unsigned entries = 0;
+		std::string archive_line;
+		bool processing = false;
 
 		// Check the final media file on the worker, never on the GUI timer.
 		// after_move by itself cannot tell us that the target is still there.
@@ -172,11 +175,16 @@ namespace live_watch
 		std::optional<live_arguments> profile = std::nullopt;
 		// Keep stderr only in memory. It can contain private URLs and paths.
 		std::string first_error;
+		// Like a channel scan, an archive query is a short, cancellable
+		// metadata job, but it targets one exact video and never records.
+		std::string archive_id;
+		bool archive() const { return !archive_id.empty(); }
 		bool scan() const { return video.id.empty(); }
 		std::vector<std::string> args(const tools &bin, const settings &cfg) const
 		{
 			std::vector<std::string> a {bin.exe, "--ignore-config",
 				"--socket-timeout", "12", "--extractor-retries", "1", "--no-warnings"};
+			if(archive() && (!scan() || !valid_id(archive_id))) throw std::invalid_argument("Archive video ID");
 			auto extra = scan() ? std::vector<std::string>{} : (profile ? *profile : cfg.custom).options();
 			auto specified = [&](std::string_view key) {
 				return std::any_of(extra.begin(), extra.end(), [key](const auto &arg) {
@@ -189,6 +197,13 @@ namespace live_watch
 			{
 				if(!bin.browser.empty()) a.insert(a.end(), {"--cookies-from-browser", bin.browser});
 				else if(!bin.cookies.empty()) a.insert(a.end(), {"--cookies", bin.cookies});
+			}
+			if(archive())
+			{
+				if(bin.quickjs) a.insert(a.end(), {"--js-runtimes", "quickjs"});
+				a.insert(a.end(), {"--encoding", "utf-8", "--no-playlist", "--simulate", "--skip-download",
+					"--print", "LW_ARCHIVE:%(id)s|%(live_status)s|%(availability)s", "--", video_url(archive_id)});
+				return a;
 			}
 			if(scan())
 			{
@@ -238,6 +253,109 @@ namespace live_watch
 		std::future<result> done;
 	};
 
+	// Run only on an explicit request. Keep one check in flight, independent
+	// from the recording jobs and their duplicate guard. The window may close.
+	class archive_checks
+	{
+		std::deque<std::string> pending;
+		std::optional<job> current;
+		instant next {};
+		size_t total = 0, completed = 0;
+		std::string message;
+
+		static recording *find(recording_history &log, const std::string &id)
+		{
+			for(auto &entry : log.items) if(entry.id == id && !entry.active()) return &entry;
+			return nullptr;
+		}
+
+	public:
+		size_t revision = 0;
+		bool active() const { return current.has_value() || !pending.empty(); }
+		bool stopping() const { return current && current->state->stop; }
+		bool checking(const std::string &id) const { return current && current->req.archive_id == id; }
+		std::string progress() const
+		{
+			if(stopping()) return "Stopping...";
+			if(!total) return message;
+			return (active() ? "Checking " : message) + std::to_string(completed) + "/" + std::to_string(total);
+		}
+		void begin(const recording_history &log, const std::vector<std::string> &ids)
+		{
+			if(active() || log.unreadable) return;
+			std::unordered_set<std::string> wanted(ids.begin(), ids.end());
+			for(auto it = log.items.rbegin(); it != log.items.rend(); ++it)
+				if(!it->active() && valid_id(it->id) && wanted.erase(it->id)) pending.push_back(it->id);
+			total = pending.size();
+			completed = 0;
+			message = total ? "Checked " : "No finished recordings selected";
+			next = {};
+			++revision;
+		}
+		void stop()
+		{
+			pending.clear();
+			if(current) current->state->stop = true;
+			message = "Stopped ";
+			++revision;
+		}
+		void shutdown()
+		{
+			stop();
+			current.reset();
+		}
+		void tick(instant now, recording_history &log, const launch_fn &launch, const std::string &stamp)
+		{
+			if(current)
+			{
+				if(current->done.wait_for(seconds(0)) != std::future_status::ready) return;
+				auto finished = std::move(*current);
+				current.reset();
+				++revision;
+				if(finished.state->stop) return;
+				result out;
+				try { out = finished.done.get(); }
+				catch(...) { out.error = "Worker failed"; }
+				++completed;
+				auto &id = finished.req.archive_id;
+				auto info = archive_info::classify(id, out.ok, out.archive_line, out.error, out.processing, stamp);
+				if(info.access == "rate_limited")
+				{
+					message = "Rate limited. Stopped at ";
+					pending.clear();
+				}
+				if(auto row = find(log, id))
+				{
+					row->archive = std::move(info);
+					log.changed();
+				}
+				next = now + seconds(2);
+			}
+			if(now < next) return;
+			while(!pending.empty())
+			{
+				request req;
+				req.archive_id = std::move(pending.front());
+				pending.pop_front();
+				++revision;
+				if(!find(log, req.archive_id)) { --total; continue; }
+				auto state = std::make_shared<control>();
+				try
+				{
+					auto f = launch(req, state);
+					if(!f.valid()) throw std::runtime_error("Archive check failed");
+					current.emplace(job{std::move(req), std::move(state), std::move(f)});
+				}
+				catch(...)
+				{
+					pending.clear();
+					message = "Could not start. Checked ";
+				}
+				break;
+			}
+		}
+	};
+
 	// Only the GUI thread owns scheduler state. Workers get an immutable snapshot
 	// of one command and communicate via the future and the three atomics above.
 	class monitor
@@ -254,6 +372,7 @@ namespace live_watch
 	public:
 		settings cfg;
 		recording_history log;
+		archive_checks archives;
 		std::map<std::string, status> rows;
 		bool dirty = false;
 		void restore_saved(const json &ids)
@@ -312,6 +431,7 @@ namespace live_watch
 		}
 		void shutdown()
 		{
+			archives.shutdown();
 			for(auto &j : jobs)
 			{
 				j.state->stop = true;
@@ -409,6 +529,7 @@ namespace live_watch
 				}
 			}
 
+			archives.tick(now, log, launch, date_time);
 			auto checks = std::count_if(jobs.begin(), jobs.end(), [](auto &j){ return j.req.scan(); });
 			while(checks < 2)
 			{

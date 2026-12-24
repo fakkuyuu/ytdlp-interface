@@ -3,6 +3,7 @@
 #include "../ytdlp-interface/fork_update.hpp"
 #include <cassert>
 #include "live_watch.hpp"
+#include "live_archive.hpp"
 #include "format_selection.hpp"
 #include <iostream>
 int main(int argc, char **argv)
@@ -19,6 +20,18 @@ int main(int argc, char **argv)
 		auto has = [&](std::string_view s) {
 			return std::find(received.begin(), received.end(), s) != received.end();
 		};
+		if(has("LW_ARCHIVE:%(id)s|%(live_status)s|%(availability)s"))
+		{
+			if(!has("--simulate") || !has("--skip-download") || !has("--no-playlist") ||
+				has("--write-comments") || has("--live-from-start") || has("--no-simulate")) return 14;
+			if(received.back() == "https://www.youtube.com/watch?v=aaaaaaaaaaa")
+			{
+				std::cout << "LW_ARCHIVE:aaaaaaaaaaa|was_live|public" << std::endl;
+				return 0;
+			}
+			std::cerr << "ERROR: Join this channel to get access to members-only content" << std::endl;
+			return 1;
+		}
 		const bool scan = has("--dump-json");
 		if(has("after_move:LW_FILE:%(filepath)j") == scan) return 12;
 		if(has("--sleep-interval") || has("--max-sleep-interval") || has("[fixture]")) return 10;
@@ -49,6 +62,7 @@ LW_FILE:"D:\\Custom path\\test.mkv"
 		}
 		return 2;
 	}
+	test_live_archive();
 	test_format_preview();
 	test_live_watch();
 	using namespace fork_update;

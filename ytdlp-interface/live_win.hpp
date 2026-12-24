@@ -116,6 +116,11 @@ namespace live_watch
 		auto consume = [&] {
 			if(line.empty()) return;
 			if(line.starts_with("ERROR:")) out.error = line.substr(0, 512);
+			else if(req.archive())
+			{
+				if(line.starts_with("LW_ARCHIVE:") && line.size() <= 128) out.archive_line = line;
+				if(line.find("live_status=post_live") != line.npos) out.processing = true;
+			}
 			else if(req.scan() && line.front() == '{') out.parse_entry(line);
 			else if(!req.scan())
 			{

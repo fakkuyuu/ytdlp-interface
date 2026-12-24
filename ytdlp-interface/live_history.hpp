@@ -1,5 +1,6 @@
 #pragma once
 #include "queue_channel.hpp"
+#include "live_archive.hpp"
 #include <algorithm>
 #include <string>
 #include <string_view>
@@ -43,6 +44,7 @@ namespace live_watch
 	{
 		std::string id, started, channel, title, status, folder, file;
 		std::string channel_url, note;
+		archive_info archive;
 		bool active() const { return status == "Recording"; }
 		std::string url() const { return video_url(id); }
 	};
@@ -112,9 +114,13 @@ namespace live_watch
 		{
 			auto data = nlohmann::json::array();
 			for(const auto &r : items)
+			{
 				data.push_back({{"id",r.id}, {"started",r.started}, {"channel",r.channel}, {"title",r.title},
 					{"status",r.status}, {"folder",r.folder}, {"file",r.file},
 					{"channel_url",r.channel_url}, {"note",r.note}});
+				if(!r.archive.checked.empty())
+					data.back()["archive"] = {{"live", r.archive.live}, {"access", r.archive.access}, {"checked", r.archive.checked}};
+			}
 			return data;
 		}
 
@@ -142,6 +148,19 @@ namespace live_watch
 					r.channel_url = queue_channel::web_link(url->get_ref<const std::string &>(), true);
 				if(auto note = item.find("note"); note != item.end() && note->is_string())
 					r.note = note->get<std::string>();
+				if(auto a = item.find("archive"); a != item.end() && a->is_object())
+				{
+					auto field = [&](const char *key) {
+						auto value = a->find(key);
+						return value != a->end() && value->is_string() ? value->get<std::string>() : std::string{};
+					};
+					archive_info info {field("live"), field("access"), field("checked")};
+					if((info.live.empty() || archive_info::valid_live(info.live)) &&
+						(info.access.empty() || archive_info::valid_access(info.access)) &&
+						(!info.live.empty() || !info.access.empty()) && info.checked.size() == 16 &&
+						info.checked.find_first_not_of("0123456789- :") == std::string::npos)
+						r.archive = std::move(info);
+				}
 				if(r.active()) { r.status = "Interrupted"; interrupted = true; }
 				restored.push_back(std::move(r));
 			}

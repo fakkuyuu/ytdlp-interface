@@ -1,6 +1,7 @@
 #pragma once
 
 #include "live_win.hpp"
+#include "live_archive_cell.hpp"
 #include <functional>
 #include <set>
 
@@ -10,7 +11,7 @@ namespace live_watch
 	// history when its revision changes, and keep selections by video ID.
 	class history_view
 	{
-		enum class action { add, download, video, channel, folder, copy, remove };
+		enum class action { add, download, video, channel, folder, copy, remove, check };
 		HWND owner;
 		monitor &watch;
 		DWORD &copied_sequence;
@@ -18,9 +19,25 @@ namespace live_watch
 		std::function<std::string(const std::vector<std::string> &, bool)> enqueue;
 		::widgets::Listbox table;
 		::widgets::Label summary, info;
-		::widgets::Button add, download, video, channel, folder, copy, remove;
+		::widgets::Button add, download, video, channel, folder, copy, remove, check, all, stop;
 		std::vector<recording> visible;
-		size_t displayed = SIZE_MAX;
+		size_t displayed = SIZE_MAX, displayed_checks = SIZE_MAX;
+		bool dark = false;
+
+		bool can_check(const std::vector<recording> &rows) const
+		{
+			return !watch.archives.active() && !watch.log.unreadable &&
+				std::any_of(rows.begin(), rows.end(), [](const auto &row) { return !row.active(); });
+		}
+
+		void begin_checks(const std::vector<recording> &rows)
+		{
+			if(!can_check(rows)) return;
+			std::vector<std::string> ids;
+			for(const auto &row : rows) if(!row.active()) ids.push_back(row.id);
+			watch.archives.begin(watch.log, ids);
+		}
+
 		bool rebuilding = false, busy = false;
 
 		std::vector<recording> selected()
@@ -37,6 +54,9 @@ namespace live_watch
 			const auto rows = selected();
 			const bool any = !rows.empty();
 			for(auto button : {&add,&download,&video,&folder,&copy}) button->enabled(any);
+			check.enabled(can_check(rows));
+			all.enabled(can_check(visible));
+			stop.enabled(watch.archives.active() && !watch.archives.stopping());
 			channel.enabled(any && std::all_of(rows.begin(), rows.end(), [](const auto &r){return !r.channel_url.empty();}));
 			remove.enabled(any && !watch.log.unreadable &&
 				std::none_of(rows.begin(), rows.end(), [](const auto &r){ return r.active(); }));
@@ -49,7 +69,18 @@ namespace live_watch
 			else
 			{
 				const auto &r = rows.front();
-				info.caption((r.note.empty() ? "" : r.note + "     ") + r.url() + (r.file.empty() ? "" : "     " + r.file));
+				std::string details;
+				if(!r.archive.checked.empty())
+				{
+					details = "Checked " + r.archive.checked + " (local)   " + r.archive.label();
+					if(!r.archive.live.empty() && r.archive.label().find(r.archive.live) == std::string::npos)
+						details += "  " + r.archive.live;
+					if(r.archive.access == "public" || r.archive.access == "unlisted")
+						details += "  " + r.archive.access;
+					details += "     ";
+				}
+				info.caption(details + (r.note.empty() ? "" : r.note + "     ") + r.url() +
+					(r.file.empty() ? "" : "     " + r.file));
 			}
 			info.tooltip(info.caption());
 		}
@@ -102,6 +133,7 @@ namespace live_watch
 		{
 			auto rows = selected();
 			if(rows.empty()) return;
+			if(what == action::check) { begin_checks(rows); return; }
 			std::vector<std::string> ids;
 			for(const auto &r : rows) ids.push_back(r.id);
 			if(what == action::add || what == action::download)
@@ -175,6 +207,9 @@ namespace live_watch
 			auto append = [&](const char *text, action what) {
 				menu.append(text, [&choice, what](nana::menu::item_proxy) { choice = what; });
 			};
+			menu.append("Check archive", [&](nana::menu::item_proxy) { choice = action::check; })
+				.enabled(can_check(rows));
+			menu.append_splitter();
 			append("Add to queue", action::add);
 			append("Download", action::download);
 			menu.append_splitter();
@@ -197,7 +232,8 @@ namespace live_watch
 			: owner(fm.native_handle()), watch(watcher), copied_sequence(sequence), path(file), enqueue(std::move(fn)),
 			  table(fm), summary(fm, ""), info(fm, ""), add(fm, "Add to queue", true), download(fm, "Download", true),
 			  video(fm, "Open video", true), channel(fm, "Open channel", true),
-			  folder(fm, "Open folder", true), copy(fm, "Copy URL", true), remove(fm, "Remove", true)
+			  folder(fm, "Open folder", true), copy(fm, "Copy URL", true), remove(fm, "Remove", true),
+			  check(fm, "Check selected", true), all(fm, "Check all", true), stop(fm, "Stop", true)
 		{
 			summary.text_align(nana::align::left, nana::align_v::center);
 			info.text_align(nana::align::left, nana::align_v::center);
@@ -206,10 +242,18 @@ namespace live_watch
 			table.append_header("Channel", util::scale(168));
 			table.append_header("Title", util::scale(312));
 			table.append_header("Result", util::scale(126));
+			table.append_header("Archive", util::scale(157));
 			table.scheme().item_height_ex = 7;
 			table.set_deselect([](nana::mouse btn) { return btn == nana::mouse::left_button; });
 			table.events().selected([this] { update_selection(); });
 			table.events().mouse_up([this](const nana::arg_mouse &arg) { context_menu(arg); });
+			check.tooltip("Check the selected YouTube archives without downloading. Active recordings are skipped.");
+			all.tooltip("Check finished recordings one at a time, newest first. Checks continue when you close this window.");
+			stop.tooltip("Stop archive checks only. Keep previous results and all recordings.");
+			summary.tooltip("was_live = processed archive. post_live = still processing. Select a row for its last check time.");
+			check.events().click([this] { run(action::check); });
+			all.events().click([this] { if(!busy) { begin_checks(visible); refresh(); } });
+			stop.events().click([this] { if(!busy) { watch.archives.stop(); refresh(); } });
 			add.tooltip("Add without starting, even if Start downloads on add is enabled.");
 			download.tooltip("Use normal queue settings and download as soon as a slot is free.");
 			channel.tooltip("Open the watched channel. Older recordings may have no channel link.");
@@ -221,6 +265,9 @@ namespace live_watch
 			folder.events().click([this] { run(action::folder); });
 			copy.events().click([this] { run(action::copy); });
 			remove.events().click([this] { run(action::remove); });
+			fm["archive_check"] << check;
+			fm["archive_all"] << all;
+			fm["archive_stop"] << stop;
 			fm["history_summary"] << summary;
 			fm["history_rows"] << table;
 			fm["history_info"] << info;
@@ -235,24 +282,45 @@ namespace live_watch
 
 		void refresh()
 		{
-			if(busy || displayed == watch.log.revision) return;
+			const auto &checks = watch.archives;
+			const bool is_dark = ::widgets::theme::is_dark();
+			if(busy || rebuilding || (displayed == watch.log.revision &&
+				displayed_checks == checks.revision && dark == is_dark)) return;
+			const bool recolor = dark != is_dark;
+			dark = is_dark;
 			displayed = watch.log.revision;
+			displayed_checks = checks.revision;
+			const auto &palette = GUI::conf.queue_colors.colors(dark);
+			const auto &items = watch.log.items;
+			const bool rebuild = visible.size() != items.size() ||
+				!std::equal(visible.begin(), visible.end(), items.rbegin(), [](const auto &a, const auto &b) {
+					return a.id == b.id && a.started == b.started && a.channel == b.channel &&
+						a.title == b.title && a.status == b.status;
+				});
 			std::unordered_set<std::string> keep;
-			for(const auto &r : selected()) keep.insert(r.id);
+			if(rebuild) for(const auto &r : selected()) keep.insert(r.id);
 			rebuilding = true;
 			table.auto_draw(false);
-			table.clear();
-			visible.assign(watch.log.items.rbegin(), watch.log.items.rend());
-			for(const auto &r : visible)
+			if(rebuild) table.clear();
+			// Do not rebuild the list on every result. Preserve scrolling,
+			// multi-selection and focus during long checks.
+			visible.assign(items.rbegin(), items.rend());
+			for(size_t i = 0; i < visible.size(); ++i)
 			{
-				table.at(0).append({r.started.empty() ? "-" : r.started, r.channel.empty() ? "-" : r.channel,
-					r.title.empty() ? r.id : r.title, r.status == "Ended" ? "Unverified" : r.status});
-				if(keep.contains(r.id)) table.at(0).back().select(true);
+				const auto &r = visible[i];
+				if(rebuild)
+					table.at(0).append({r.started.empty() ? "-" : r.started, r.channel.empty() ? "-" : r.channel,
+						r.title.empty() ? r.id : r.title, r.status == "Ended" ? "Unverified" : r.status, ""});
+				auto item = table.at(0).at(i);
+				const bool checking = checks.checking(r.id);
+				if(rebuild || recolor || item.text(4) != (checking ? "Checking..." : r.archive.label()))
+					item.text(4, archive_cell(r.archive, checking, palette, dark));
+				if(rebuild && keep.contains(r.id)) item.select(true);
 			}
 			table.auto_draw(true);
 			rebuilding = false;
-			summary.caption("Recordings: " + std::to_string(visible.size()) +
-				"      Newest first. Download uses the normal queue settings.");
+			summary.caption("Recordings: " + std::to_string(visible.size()) + "      " +
+				(checks.progress().empty() ? "Newest first" : checks.progress()));
 			update_selection();
 		}
 	};

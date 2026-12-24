@@ -49,7 +49,7 @@ void GUI::live_tick()
 	live_init();
 	if(!live || live_settings_error) return;
 	auto &watch = *live;
-	if(watch.cfg.channels.empty() && !watch.recordings() && !live_enabled && !watch.dirty) return;
+	if(watch.cfg.channels.empty() && !watch.recordings() && !live_enabled && !watch.dirty && !watch.archives.active() && !watch.log.dirty) return;
 	SYSTEMTIME t {};
 	GetLocalTime(&t);
 	char stamp[16] {};
@@ -64,7 +64,7 @@ void GUI::live_tick()
 			bin.browser = nana::to_utf8(com_cookies_options[conf.com_cookies]) + conf.cookie_options;
 		else if(conf.cb_cookies) bin.cookies = nana::to_utf8(conf.cookies_path.wstring());
 		std::error_code ec;
-		bin.quickjs = !req.scan() && fs::exists(conf.ytdlp_path.parent_path() / "qjs.exe", ec);
+		bin.quickjs = (!req.scan() || req.archive()) && fs::exists(conf.ytdlp_path.parent_path() / "qjs.exe", ec);
 		auto args = req.args(bin, watch.cfg);
 		return std::async(std::launch::async, [req, args = std::move(args), state] {
 			return live_watch::run(req, args, state);
@@ -188,7 +188,7 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 	themed_form fm {nullptr, *this, {}, nana::appear::decorate<nana::appear::sizable>{}};
 	fm.caption("Live watch - YouTube");
 	fm.bgcolor(theme::fmbg);
-	fm.center(826, 636);
+	fm.center(982, 636);
 	fm.div(R"(vert margin=16
 		<live_tabs weight=28><weight=10>
 		<watchpage vert
@@ -204,7 +204,8 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 		<weight=6><weight=23 <skipsleep weight=172><argsnote>>
 		>
 		<historypage vert
-			<history_summary weight=27><weight=6><history_rows><weight=6><history_info weight=36><weight=8>
+			<weight=30 <history_summary><weight=8><archive_check weight=146><weight=6><archive_all weight=106>
+			<weight=6><archive_stop weight=78>><weight=8><history_rows><weight=6><history_info weight=36><weight=8>
 			<weight=30 <history_add weight=122><weight=6><history_dl weight=100><weight=12>
 			<history_video weight=102><weight=6><history_channel weight=120><weight=6><history_dir weight=104>
 			<weight=6><history_copy weight=95><><history_remove weight=86>>
@@ -241,7 +242,7 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 	beginning.check(watch.cfg.from_start);
 	cookies.check(watch.cfg.scan_cookies);
 	beginning.tooltip("If starting at the beginning fails, retry from the current position.");
-	cookies.tooltip("Use the cookies from Settings for channel checks too. Recordings already use them.");
+	cookies.tooltip("Use cookies from Settings for channel and archive checks. Recordings already use them.");
 	::widgets::cbox argscheck {fm, "Custom arguments"}, skipsleep {fm, "Skip sleep options"};
 	::widgets::Combox argsbox {fm};
 	::widgets::Button usecurrent {fm, "Use current"}, saveargs {fm, "Save"};
@@ -558,7 +559,7 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 	auto switch_page = [&](bool history) {
 		fm.get_place().field_display("watchpage", !history);
 		fm.get_place().field_display("historypage", history);
-		hint.caption(history ? "Remove clears history only. Saved (ID) entries are from earlier versions." :
+		hint.caption(history ? "was_live = processed. post_live = processing. Download uses normal queue settings. Remove clears history only." :
 			"Monitoring continues while the app is open. Enabled channels resume on next launch.");
 		fm.collocate();
 		if(history) recordings.refresh();

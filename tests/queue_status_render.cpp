@@ -11,11 +11,56 @@
 #include <set>
 
 #include "../ytdlp-interface/format_selection.hpp"
+#include "../ytdlp-interface/live_archive_cell.hpp"
 #include <windows.h>
 #include <process.h>
 #include <cstdlib>
 #include <exception>
 #include <string_view>
+
+static void test_archive_colors()
+{
+	using namespace live_watch;
+	nana::form fm{nana::rectangle{20, 20, 640, 240}};
+	nana::listbox table{fm, nana::rectangle{0, 0, 625, 225}};
+	for(auto title : {"Started", "Channel", "Title", "Result", "Archive"}) table.append_header(title, 120);
+	table.at(0).append({"date","channel","title","Saved",""});
+	auto row = table.at(0).back();
+	fm.show();
+	queue_appearance::settings colors;
+	for(bool dark : {false, true})
+	{
+		const auto &palette = colors.colors(dark);
+		assert(!archive_cell({}, false, palette, dark).custom_format);
+		std::set<unsigned> backgrounds;
+		for(const archive_info &state : std::vector<archive_info>{
+			{"was_live","public"}, {"post_live","public"}, {"is_live","public"},
+			{"","private"}, {"","removed"}, {"","subscriber_only"}, {"","unavailable"}})
+		{
+			auto cell = archive_cell(state, false, palette, dark);
+			assert(cell.custom_format);
+			const auto color = cell.custom_format->bgcolor;
+			assert(cell.custom_format->fgcolor == queue_columns::readable_text(color));
+			const auto rgb = color.px_color().value & 0xffffff;
+			assert(backgrounds.insert(rgb).second);
+			row.text(4, std::move(cell));
+			assert(row.text(4) == state.label() && row.text(3) == "Saved");
+			nana::API::refresh_window(table);
+			nana::paint::graphics graph;
+			assert(nana::API::window_graphics(table, graph));
+			nana::paint::pixel_buffer pixels;
+			assert(pixels.open(graph.handle()));
+			unsigned count = 0;
+			for(unsigned y = 0; y < pixels.size().height; ++y)
+				for(unsigned x = 0; x < pixels.size().width; ++x)
+					if((pixels[y][x].value & 0xffffff) == rgb) { assert(x >= 480); ++count; }
+			assert(count > 100);
+		}
+		row.text(4, archive_cell({}, true, palette, dark));
+		assert(row.text(4) == "Checking...");
+	}
+	std::cout << "Archive: five columns, seven distinct status colors in both themes" << std::endl;
+}
 
 static void formats_dialog(bool legacy, bool hide, bool video, std::vector<int> &saved)
 {
@@ -106,6 +151,7 @@ int main(int argc, char **argv)
 		formats_dialog(true, true, false, format_order);
 		return 0;
 	}
+	test_archive_colors();
 	const auto result = _spawnl(_P_WAIT, argv[0], argv[0], "--r24-close", static_cast<char*>(nullptr));
 	// Allow a future Nana version that handles hidden columns gracefully.
 	assert(result == 86 || result == 0);
