@@ -109,7 +109,11 @@ inline void test_watch_results()
 		assert(!m.recordings() && m.video_link(url) == link && m.video_link(normalize("@other")).empty());
 		assert(m.rows[url].detail.starts_with(expected) && m.log.items.front().status == expected);
 		assert(m.seen(id) == marker && !m.log.items.front().note.empty());
-		if(fail_first) assert(m.rows[url].detail.find("test diagnostic") != std::string::npos);
+		if(fail_first)
+		{
+			assert(m.rows[url].detail.find("test diagnostic") != std::string::npos);
+			assert(m.log.items[0].diagnostic.find("Retry: From live edge") != std::string::npos);
+		}
 		assert(m.log.encode().dump().find("test diagnostic") == std::string::npos);
 		monitor restored;
 		restored.log.restore(m.log.encode());

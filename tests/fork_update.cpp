@@ -6,6 +6,7 @@
 #include "live_archive.hpp"
 #include "format_selection.hpp"
 #include <iostream>
+#include "live_diagnostics.hpp"
 int main(int argc, char **argv)
 {
 	// On Windows the same test executable acts as a deterministic yt-dlp child.
@@ -20,6 +21,17 @@ int main(int argc, char **argv)
 		auto has = [&](std::string_view s) {
 			return std::find(received.begin(), received.end(), s) != received.end();
 		};
+		if(received.back() == "https://www.youtube.com/watch?v=zzzzzzzzz27")
+		{
+			if(has("--no-warnings") || !has("--live-from-start")) return 15;
+			// Use our own existing executable only to check file presence and size.
+			std::cout << "LW_OPEN:zzzzzzzzz27" << std::endl;
+			std::cerr << "ERROR: Did not get any data blocks" << std::endl;
+			std::cerr << "WARNING: [youtube] zzzzzzzzz27: Video is no longer live" << std::endl;
+			std::cout << "LW_FILE:" << nlohmann::json(std::string(argv[0])).dump() << std::endl;
+			std::cout << "LW_SAVED:zzzzzzzzz27" << std::endl;
+			return 1;
+		}
 		if(has("LW_ARCHIVE:%(id)s|%(live_status)s|%(availability)s"))
 		{
 			if(!has("--simulate") || !has("--skip-download") || !has("--no-playlist") ||
@@ -62,6 +74,7 @@ LW_FILE:"D:\\Custom path\\test.mkv"
 		}
 		return 2;
 	}
+	test_recording_diagnostics();
 	test_live_archive();
 	test_format_preview();
 	test_live_watch();

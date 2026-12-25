@@ -11,7 +11,7 @@ namespace live_watch
 	// history when its revision changes, and keep selections by video ID.
 	class history_view
 	{
-		enum class action { add, download, video, channel, folder, copy, remove, check };
+		enum class action { add, download, video, channel, folder, copy, remove, check, copy_details };
 		HWND owner;
 		monitor &watch;
 		DWORD &copied_sequence;
@@ -19,7 +19,8 @@ namespace live_watch
 		std::function<std::string(const std::vector<std::string> &, bool)> enqueue;
 		::widgets::Listbox table;
 		::widgets::Label summary, info;
-		::widgets::Button add, download, video, channel, folder, copy, remove, check, all, stop;
+		::widgets::Textbox trace;
+		::widgets::Button add, download, video, channel, folder, copy, remove, check, all, stop, copy_details;
 		std::vector<recording> visible;
 		size_t displayed = SIZE_MAX, displayed_checks = SIZE_MAX;
 		bool dark = false;
@@ -53,6 +54,11 @@ namespace live_watch
 			if(rebuilding) return;
 			const auto rows = selected();
 			const bool any = !rows.empty();
+			copy_details.enabled(rows.size() == 1 && !rows.front().diagnostic.empty());
+			const std::string report = rows.size() != 1 ? "Select one recording to view its exit details." :
+				!rows.front().diagnostic.empty() ? rows.front().diagnostic :
+				rows.front().active() ? "Recording in progress." : "No exit details saved for this recording.";
+			if(trace.caption() != report) trace.caption(report);
 			for(auto button : {&add,&download,&video,&folder,&copy}) button->enabled(any);
 			check.enabled(can_check(rows));
 			all.enabled(can_check(visible));
@@ -141,6 +147,19 @@ namespace live_watch
 				info.caption(enqueue(ids, what == action::download));
 				return;
 			}
+			if(what == action::copy_details)
+			{
+				if(rows.size() != 1 || rows.front().diagnostic.empty()) return;
+				const auto details = wide(rows.front().report());
+				util::set_clipboard_text(owner, details);
+				if(util::get_clipboard_text() == details)
+				{
+					copied_sequence = GetClipboardSequenceNumber();
+					info.caption("Recording details copied.");
+				}
+				else info.caption("Could not copy recording details.");
+				return;
+			}
 			if(what == action::copy)
 			{
 				std::wstring urls;
@@ -218,6 +237,8 @@ namespace live_watch
 				.enabled(std::all_of(rows.begin(), rows.end(), [](const auto &r){ return !r.channel_url.empty(); }));
 			append("Open folder", action::folder);
 			append("Copy URL", action::copy);
+			menu.append("Copy details", [&](nana::menu::item_proxy) { choice = action::copy_details; })
+				.enabled(rows.size() == 1 && !rows.front().diagnostic.empty());
 			menu.append_splitter();
 			menu.append("Remove", [&](nana::menu::item_proxy) { choice = action::remove; })
 				.enabled(!watch.log.unreadable && std::none_of(rows.begin(), rows.end(), [](const auto &r){return r.active();}));
@@ -230,13 +251,19 @@ namespace live_watch
 		history_view(themed_form &fm, monitor &watcher, DWORD &sequence, const std::filesystem::path &file,
 			std::function<std::string(const std::vector<std::string> &, bool)> fn)
 			: owner(fm.native_handle()), watch(watcher), copied_sequence(sequence), path(file), enqueue(std::move(fn)),
-			  table(fm), summary(fm, ""), info(fm, ""), add(fm, "Add to queue", true), download(fm, "Download", true),
+			  table(fm), summary(fm, ""), info(fm, ""), trace(fm), add(fm, "Add to queue", true), download(fm, "Download", true),
 			  video(fm, "Open video", true), channel(fm, "Open channel", true),
 			  folder(fm, "Open folder", true), copy(fm, "Copy URL", true), remove(fm, "Remove", true),
-			  check(fm, "Check selected", true), all(fm, "Check all", true), stop(fm, "Stop", true)
+			  check(fm, "Check selected", true), all(fm, "Check all", true), stop(fm, "Stop", true),
+			  copy_details(fm, "Copy details", true)
 		{
 			summary.text_align(nana::align::left, nana::align_v::center);
 			info.text_align(nana::align::left, nana::align_v::center);
+			trace.multi_lines(true);
+			trace.editable(false);
+			trace.highlight(true);
+			copy_details.tooltip("Copy recording diagnostics without the title, video URL or output path.");
+			copy_details.events().click([this] { run(action::copy_details); });
 			table.sortable(false);
 			table.append_header("Started (local)", util::scale(154));
 			table.append_header("Channel", util::scale(168));
@@ -271,6 +298,8 @@ namespace live_watch
 			fm["history_summary"] << summary;
 			fm["history_rows"] << table;
 			fm["history_info"] << info;
+			fm["history_trace"] << trace;
+			fm["history_details"] << copy_details;
 			fm["history_add"] << add;
 			fm["history_dl"] << download;
 			fm["history_video"] << video;
@@ -309,7 +338,7 @@ namespace live_watch
 			{
 				const auto &r = visible[i];
 				if(rebuild)
-					table.at(0).append({r.started.empty() ? "-" : r.started, r.channel.empty() ? "-" : r.channel,
+					table.at(0).append({r.started.empty() ? "-" : r.started, r.channel.empty() ? "-" : display_handle(r.channel),
 						r.title.empty() ? r.id : r.title, r.status == "Ended" ? "Unverified" : r.status, ""});
 				auto item = table.at(0).at(i);
 				const bool checking = checks.checking(r.id);

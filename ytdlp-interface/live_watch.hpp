@@ -106,6 +106,7 @@ namespace live_watch
 		unsigned entries = 0;
 		std::string archive_line;
 		bool processing = false;
+		recording_trace trace;
 
 		// Check the final media file on the worker, never on the GUI timer.
 		// after_move by itself cannot tell us that the target is still there.
@@ -178,12 +179,14 @@ namespace live_watch
 		// Like a channel scan, an archive query is a short, cancellable
 		// metadata job, but it targets one exact video and never records.
 		std::string archive_id;
+		std::string first_report;
 		bool archive() const { return !archive_id.empty(); }
 		bool scan() const { return video.id.empty(); }
 		std::vector<std::string> args(const tools &bin, const settings &cfg) const
 		{
 			std::vector<std::string> a {bin.exe, "--ignore-config",
-				"--socket-timeout", "12", "--extractor-retries", "1", "--no-warnings"};
+				"--socket-timeout", "12", "--extractor-retries", "1"};
+			if(scan()) a.push_back("--no-warnings");
 			if(archive() && (!scan() || !valid_id(archive_id))) throw std::invalid_argument("Archive video ID");
 			auto extra = scan() ? std::vector<std::string>{} : (profile ? *profile : cfg.custom).options();
 			auto specified = [&](std::string_view key) {
@@ -245,6 +248,8 @@ namespace live_watch
 		std::string name, checked, detail;
 		std::string last_id, last_result;
 		bool error = false;
+		bool no_tab = false;
+		std::string check_detail;
 	};
 	struct job
 	{
@@ -459,38 +464,42 @@ namespace live_watch
 				catch(...) { out.error = "Worker failed"; }
 				auto &row = rows[r.url];
 				const bool retry = !r.first_error.empty();
+				auto report = [&] {
+					return out.trace.describe(r.from_start, out.saved, out.file_bytes != 0, out.error);
+				};
 				auto finish = [&](std::string state, std::string note, std::string error = {}) {
-					log.finish(r.video.id, state, out.file, out.channel_name, out.recorded_title, note);
+					auto diagnostic = report();
+					if(!r.first_report.empty()) diagnostic = r.first_report + "\r\n\r\nRetry: " + diagnostic;
+					log.finish(r.video.id, state, out.file, out.channel_name, out.recorded_title, note, diagnostic);
 					row.last_id = r.video.id;
 					row.last_result = state + "  " + stamp + "  " + note;
 					if(retry) row.last_result += "  From start: " + r.first_error;
 					if(!error.empty()) row.last_result += "  " + error;
 					row.last_result += "  " + r.video.title;
 					row.detail = row.last_result;
-					row.error = !out.ok;
 				};
 				if(r.scan())
 				{
 					row.checked = stamp;
 					if(!out.channel_name.empty()) row.name = out.channel_name;
+					// A new /streams poll must never overwrite the last recording.
+					row.no_tab = !out.ok && missing_streams_tab(out.error);
+					row.error = !out.ok && !row.no_tab;
 					if(!out.ok)
 					{
-						row.error = true;
-						row.detail = "Check failed: " + out.error;
+						row.check_detail = row.no_tab ? "No streams tab. Will check again." :
+							"Check failed: " + out.error;
 						continue;
 					}
-					if(row.detail.starts_with("Check failed:")) { row.detail = row.last_result; row.error = false; }
-					if(!out.entries && row.detail.empty()) row.detail = "No streams listed";
-					if(out.entries && row.detail == "No streams listed") row.detail.clear();
+					row.check_detail = out.entries ? "" : "No streams listed";
 					for(auto &v : out.live)
 					{
 						if(seen(v.id)) continue;
 						start({r.url, v, cfg.from_start && !current_only.contains(v.id), cfg.custom}, launch);
 						log.begin({v.id, date_time.empty() ? stamp : date_time,
-							row.name.empty() ? r.url.substr(r.url.find(".com/") + 5) : row.name,
+							display_handle(row.name.empty() ? r.url.substr(r.url.find(".com/") + 5) : row.name),
 							v.title, "Recording", cfg.folder, {}, r.url, {}});
-						row.error = false;
-						row.detail = v.title;
+						// activity() supplies the current title while recording.
 					}
 				}
 				else if(out.saved && (out.ok || out.file_bytes))
@@ -512,7 +521,9 @@ namespace live_watch
 				else if(r.from_start && !out.ok)
 				{
 					current_only.insert(r.video.id);
-					start({r.url, r.video, false, r.profile, out.error.empty() ? "Recording failed" : out.error}, launch);
+					request fallback {r.url, r.video, false, r.profile, out.error.empty() ? "Recording failed" : out.error};
+					fallback.first_report = report();
+					start(std::move(fallback), launch);
 					row.detail = "Retrying from now: " + out.error;
 				}
 				else

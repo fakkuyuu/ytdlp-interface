@@ -115,7 +115,14 @@ namespace live_watch
 		std::string line;
 		auto consume = [&] {
 			if(line.empty()) return;
-			if(line.starts_with("ERROR:")) out.error = line.substr(0, 512);
+			if(!req.scan()) out.trace.observe(line, state->opened, out.saved);
+			if(line.starts_with("ERROR:"))
+			{
+				out.error = line.substr(0, 512);
+				// A byte cap can cut a multibyte error message in the middle.
+				try { (void)json(out.error).dump(); }
+				catch(const json::exception &) { out.error = "ERROR: Invalid UTF-8 in yt-dlp output"; }
+			}
 			else if(req.archive())
 			{
 				if(line.starts_with("LW_ARCHIVE:") && line.size() <= 128) out.archive_line = line;
@@ -158,7 +165,7 @@ namespace live_watch
 			{
 				consume();
 				DWORD exit_code = 1;
-				GetExitCodeProcess(pi.hProcess, &exit_code);
+				if(GetExitCodeProcess(pi.hProcess, &exit_code)) out.trace.exit_code = exit_code;
 				out.ok = !stopping && !state->stop && exit_code == 0;
 				if(!out.ok && out.error.empty()) out.error = "yt-dlp exit " + std::to_string(exit_code);
 				if(!req.scan()) out.inspect_file();

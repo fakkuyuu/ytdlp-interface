@@ -205,7 +205,8 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 		>
 		<historypage vert
 			<weight=30 <history_summary><weight=8><archive_check weight=146><weight=6><archive_all weight=106>
-			<weight=6><archive_stop weight=78>><weight=8><history_rows><weight=6><history_info weight=36><weight=8>
+			<weight=6><archive_stop weight=78>><weight=8><history_rows><weight=6><history_info weight=42><weight=6>
+			<weight=90 <history_trace><weight=8><vert weight=126 <history_details weight=30><>>><weight=8>
 			<weight=30 <history_add weight=122><weight=6><history_dl weight=100><weight=12>
 			<history_video weight=102><weight=6><history_channel weight=120><weight=6><history_dir weight=104>
 			<weight=6><history_copy weight=95><><history_remove weight=86>>
@@ -273,7 +274,7 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 	list.append_header("Channel", util::scale(198));
 	list.append_header("State", util::scale(108));
 	list.append_header("Checked", util::scale(80));
-	list.append_header("Recording / last result", util::scale(378));
+	list.append_header("Recording / last result", util::scale(534));
 	list.scheme().item_height_ex = 7;
 	auto owner = reinterpret_cast<HWND>(fm.native_handle());
 	auto warn = [&](const wchar_t *message) { MessageBoxW(owner, message, L"Live watch", MB_ICONWARNING); };
@@ -408,23 +409,27 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 			auto &s = watch.rows[c.url];
 			auto rec = watch.activity(c.url);
 			std::string mode = !rec.empty() ? (rec.starts_with("REC") ? "Recording" : rec.starts_with("Stopping") ? "Stopping" : "Starting") :
-				!c.enabled ? "Paused" : watch.scanning(c.url) ? "Checking..." : s.error ? "Error" : "Watching";
+				!c.enabled ? "Paused" : watch.scanning(c.url) ? "Checking..." : s.no_tab ? "No tab" : s.error ? "Check failed" : "Watching";
 			auto info = rec.empty() ? s.detail : rec;
 			if(info.empty() && i == pos)
 				if(auto r = watch.log.latest(c.url))
 					info = r->status + "  " + r->note + "  " + r->title;
-			if(info.empty()) info = c.enabled ? "Waiting for a live stream" : "";
+			if(info.empty()) info = !s.check_detail.empty() ? s.check_detail : c.enabled ? "Waiting for a live stream" : "";
 			if(i == pos)
 			{
-				channelurl.caption(c.url);
-				if(detail.caption() != info)
+				auto label = c.url.substr(c.url.find(".com/") + 5);
+				channelurl.caption("https://www.youtube.com/" + live_watch::display_handle(label));
+				channelurl.tooltip(c.url);
+				const auto description = s.check_detail.empty() || info == s.check_detail ? info :
+					s.check_detail + "\n" + info;
+				if(detail.caption() != description)
 				{
-					detail.caption(info);
-					detail.tooltip(info);
+					detail.caption(description);
+					detail.tooltip(description);
 				}
 			}
 			auto item = list.at(0).at(i);
-			const auto name = s.name.empty() ? c.url.substr(c.url.find(".com/") + 5) : s.name;
+			const auto name = live_watch::display_handle(s.name.empty() ? c.url.substr(c.url.find(".com/") + 5) : s.name);
 			std::array<std::string, 4> cells {name, mode, s.checked, info};
 			for(size_t col = 0; col < cells.size(); ++col)
 				if(item.text(col) != cells[col]) item.text(col, cells[col]);

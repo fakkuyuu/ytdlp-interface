@@ -1,6 +1,7 @@
 #pragma once
 #include "queue_channel.hpp"
 #include "live_archive.hpp"
+#include "live_diagnostics.hpp"
 #include <algorithm>
 #include <string>
 #include <string_view>
@@ -45,6 +46,17 @@ namespace live_watch
 		std::string id, started, channel, title, status, folder, file;
 		std::string channel_url, note;
 		archive_info archive;
+		std::string diagnostic;
+		std::string report() const
+		{
+			std::string text = "Recording result: " + status;
+			if(!started.empty()) text += "   |   Started: " + started;
+			if(!note.empty()) text += "\r\n" + note;
+			text += "\r\n\r\n";
+			if(!diagnostic.empty()) return text + diagnostic;
+			if(active()) return text + "Recording in progress.";
+			return text + "No exit details saved for this recording.";
+		}
 		bool active() const { return status == "Recording"; }
 		std::string url() const { return video_url(id); }
 	};
@@ -76,13 +88,15 @@ namespace live_watch
 		}
 
 		void finish(const std::string &id, const std::string &state, const std::string &file = {},
-			const std::string &channel = {}, const std::string &title = {}, const std::string &note = {})
+			const std::string &channel = {}, const std::string &title = {}, const std::string &note = {},
+			const std::string &diagnostic = {})
 		{
 			for(auto it = items.rbegin(); it != items.rend(); ++it)
 				if(it->id == id && it->active())
 				{
 					it->status = state;
 					it->note = note;
+					it->diagnostic = diagnostic;
 					it->file = file;
 					if(!channel.empty()) it->channel = channel;
 					if(!title.empty()) it->title = title;
@@ -118,6 +132,7 @@ namespace live_watch
 				data.push_back({{"id",r.id}, {"started",r.started}, {"channel",r.channel}, {"title",r.title},
 					{"status",r.status}, {"folder",r.folder}, {"file",r.file},
 					{"channel_url",r.channel_url}, {"note",r.note}});
+				if(!r.diagnostic.empty()) data.back()["recording_details"] = r.diagnostic;
 				if(!r.archive.checked.empty())
 					data.back()["archive"] = {{"live", r.archive.live}, {"access", r.archive.access}, {"checked", r.archive.checked}};
 			}
@@ -148,6 +163,11 @@ namespace live_watch
 					r.channel_url = queue_channel::web_link(url->get_ref<const std::string &>(), true);
 				if(auto note = item.find("note"); note != item.end() && note->is_string())
 					r.note = note->get<std::string>();
+				if(auto d = item.find("recording_details"); d != item.end() && d->is_string())
+				{
+					const auto &value = d->get_ref<const std::string &>();
+					if(value.size() <= 4096 && value.find('\0') == value.npos) r.diagnostic = value;
+				}
 				if(auto a = item.find("archive"); a != item.end() && a->is_object())
 				{
 					auto field = [&](const char *key) {
