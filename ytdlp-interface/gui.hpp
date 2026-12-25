@@ -28,7 +28,7 @@ const bool X64 {INTPTR_MAX == INT64_MAX}, win7 {util::is_win7()};
 const std::string ytdlp_fname {X64 ? (win7 ? "yt-dlp_win7.exe" : "yt-dlp.exe") : (win7 ? "yt-dlp_x86_win7.exe" : "yt-dlp_x86.exe")};
 
 
-namespace live_watch { class monitor; }
+namespace live_watch { class monitor; class archive_checks; struct tools; }
 namespace local_encode { struct state; }
 
 class GUI : public themed_form, IDropTarget
@@ -304,6 +304,9 @@ private:
 	void updater_update_misc(bool ytdlp, fs::path target = "");
 	bool updater_check_paths(bool ffmpeg_only);
 	std::shared_ptr<live_watch::monitor> live;
+	std::shared_ptr<live_watch::archive_checks> queue_checks;
+	live_watch::tools watch_tools(bool quickjs) const;
+	void queue_archive_tick();
 	std::atomic_bool live_enabled {false};
 	bool live_settings_error {false};
 	widgets::Button btn_live {queue_panel, "Live watch", true};

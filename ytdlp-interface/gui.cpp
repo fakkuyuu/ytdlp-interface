@@ -1,6 +1,7 @@
 ﻿#include "gui.hpp"
 #include "queue_access.hpp"
 #include "queue_columns.hpp"
+#include "queue_archive.hpp"
 #include "queue_text.hpp"
 #include "download_progress.hpp"
 #include "local_encode.hpp"
@@ -117,6 +118,7 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 		live_tick();
 		if(!thr_queue_remove.joinable())
 		{
+			if(!queue_menu_open && !thr_menu_start_stop.joinable()) queue_archive_tick();
 			flush_favicons();
 			start_missing_items();
 		}
@@ -1154,6 +1156,56 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 }
 
 
+// Poll the same no-download probe used by Watch, with a separate batch.
+// Resolve URLs afresh so reordering, clearing or undoing rows during a check
+// never writes a result to whichever video happens to occupy an old index.
+void GUI::queue_archive_tick()
+{
+	if(!queue_checks || !queue_checks->active()) return;
+	auto &checks = *queue_checks;
+	auto visit = [&](const std::string &id, auto action) {
+		if(id.empty()) return false;
+		bool found = false;
+		for(size_t c = 0; c < lbq.size_categ(); ++c)
+			for(auto row : lbq.at(c))
+			{
+				const auto &url = row.value<lbqval_t>().url;
+				if(queue_archive::key(nana::to_utf8(url)) != id || !bottoms.contains(url)) continue;
+				const auto &bot = bottoms.at(url);
+				if(bot.local_file || bot.is_playlist() || bot.is_ytchan || bot.is_yttab) continue;
+				action(row);
+				found = true;
+			}
+		return found;
+	};
+	auto launch = [this](const live_watch::request &req, live_watch::token state) {
+		// Use the main queue's configured cookies and proxy, without download
+		// presets, subtitles, comments, sidecars or re-encoding options.
+		live_watch::settings cfg;
+		cfg.scan_cookies = true;
+		auto args = req.args(watch_tools(true), cfg);
+		return std::async(std::launch::async, [req, args = std::move(args), state] {
+			return live_watch::run(req, args, state);
+		});
+	};
+	const auto previous = checks.current_id();
+	checks.advance(live_watch::clock_type::now(), launch, queue_columns::now(),
+		[&](const auto &id) { return visit(id, [](auto) {}); },
+		[&](const auto &id, const live_watch::archive_info &info) {
+			if(visit(id, [&](auto row) { lbq.set_queue_cell(row, queue_archive::column, info.label()); }))
+				save_queue = true;
+		});
+	const auto current = checks.current_id();
+	if(previous != current)
+	{
+		visit(previous, [&](nana::listbox::item_proxy row) {
+			if(row.text(queue_archive::column) == "Checking...")
+				lbq.set_queue_cell(row, queue_archive::column, row.value<lbqval_t>().last_archive);
+		});
+		visit(current, [&](auto row) { lbq.set_queue_cell(row, queue_archive::column, "Checking..."); });
+	}
+}
+
 // A cached icon can complete immediately. Queue the result instead of sending
 // a synchronous window message (and repainting the whole list) for every URL.
 void GUI::request_favicon(const std::wstring &url)
@@ -1234,9 +1286,13 @@ bool GUI::restore_cached_item(gui_bottom &bottom, nlohmann::json j, bool complet
 				fsize = queue_filesize(bottom.vidinfo);
 			qline_t line {website, queue_text::display(media_title), status, eta, format, format_note, ext, fsize, queue_columns::channel(bottom.playlist_info.empty() ? bottom.vidinfo : bottom.playlist_info),
 				queue_columns::upload_date(bottom.playlist_info.empty() ? bottom.vidinfo : bottom.playlist_info)};
+			line.back() = bottom.is_playlist() || bottom.is_ytchan || bottom.is_yttab ? "---" :
+				queue_archive::metadata(bottom.vidinfo);
 			if(target) lbq.set_row_text(*target, std::move(line));
 			else lbq.set_line_text(url, std::move(line), false);
 		}
+		else if(target)
+			lbq.set_queue_cell(*target, queue_archive::column, queue_archive::metadata(bottom.vidinfo));
 		bottom.queue_info_ready = true;
 		return true;
 	}
@@ -1553,7 +1609,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 								if(pos != -1)
 								{
 									auto strtime {media_info.substr(pos + 30, media_info.rfind('.') - pos - 30)};
-									lbq.set_line_text(url, {"youtube.com", "[live event scheduled to begin in " + strtime + ']', "---", "---", "---", "---", "---"});
+									lbq.set_line_text(url, {"youtube.com", "[live event scheduled to begin in " + strtime + ']', "---", "---", "---", "---", "---", "", "", "", "", "Upcoming"});
 									bottom.vidinfo.clear();
 									save_queue = true;
 									if(bottom.working_info && bottom.info_thread.joinable())
@@ -1860,7 +1916,9 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 								auto channel = queue_columns::channel(row_info), uploaded = queue_columns::upload_date(row_info);
 								queue_save_item(bottom, {media_website, media_title, "queued", eta, format_id, format_note, ext, filesize, channel, uploaded});
 								bottom.queue_info_ready = !bottom.vidinfo.empty() || !bottom.playlist_info.empty();
-								lbq.set_line_text(url, {media_website, media_title, "", eta, format_id, format_note, ext, filesize, channel, uploaded});
+								const auto archive = bottom.is_playlist() || bottom.is_ytchan || bottom.is_yttab ? "---" :
+									queue_archive::metadata(bottom.vidinfo);
+								lbq.set_line_text(url, {media_website, media_title, "", eta, format_id, format_note, ext, filesize, channel, uploaded, "", archive});
 
 								if(bottom.vidinfo_contains("id"))
 								{
@@ -1871,7 +1929,8 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 						}
 						else
 						{
-							lbq.set_line_text(url, {" ", "yt-dlp failed to get info (see output)", " ", " ", " ", " ", " ", " "});
+							const auto archive = queue_archive::key(to_utf8(url)).empty() ? "---" : queue_archive::error(media_info);
+							lbq.set_line_text(url, {" ", "yt-dlp failed to get info (see output)", " ", " ", " ", " ", " ", " ", "", "", "", archive});
 
 							auto cmdline {bottom.playlist_vid_cmdinfo.empty() ? to_utf8(bottom.cmdinfo) : to_utf8(bottom.playlist_vid_cmdinfo)};
 							outbox.caption("[GUI] got error executing command line: " + cmdline + "\n\n" + media_info + "\n", url);
@@ -1912,8 +1971,8 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 					else if(bottom.working_info && bottom.info_thread.joinable())
 					{
 						if(conf.ytdlp_path.empty() || !fs::exists(conf.ytdlp_path))
-							lbq.set_line_text(url, {"", "can't get data for URL, yt-dlp.exe missing!", "", "", "", "", "", " "});
-						else lbq.set_line_text(url, {"", "yt-dlp did not provide any data for this URL!", "", "", "", "", "", " "});
+							lbq.set_line_text(url, {"", "can't get data for URL, yt-dlp.exe missing!", "", "", "", "", "", " ", "", "", "", "Check failed"});
+						else lbq.set_line_text(url, {"", "yt-dlp did not provide any data for this URL!", "", "", "", "", "", " ", "", "", "", "Check failed"});
 					}
 				}
 				if(!g_exiting)

@@ -30,7 +30,7 @@
 #define WM_OUTBOX_APPEND (WM_APP + 0x0012)
 #define WM_PROGEX_VALUE (WM_APP + 0x0013)
 
-using qline_t = std::array<std::string, 11>;
+using qline_t = std::array<std::string, 12>;
 
 
 struct version_t
@@ -109,11 +109,11 @@ struct settings_t
 	std::wstring fmt1, fmt2, output_template {output_template_default}, playlist_indexing {playlist_indexing_default},
 		output_template_bandcamp {output_template_default_bandcamp}, proxy;
 	std::string argset, cookie_options, aria_options {"-x 6"}, sub_langs, sub_format, github_token;
-	std::map<std::string, std::string> queue_added_dates;
+	std::map<std::string, std::string> queue_added_dates, queue_archives;
 	std::map<std::string, std::string> completed_queue_titles;
 	std::vector<unsigned> column_order, column_widths;
 	bool start_downloads_on_add {false}, add_ad_on_focus {false};
-	bool col_channel {false}, col_uploaded {false}, col_added {false};
+	bool col_archive {true}, col_channel {false}, col_uploaded {false}, col_added {false};
 	std::vector<std::string> argsets;
 	std::vector<std::pair<std::string, std::vector<std::string>>> unfinished_queue_items;
 	std::unordered_set<std::wstring> outpaths;

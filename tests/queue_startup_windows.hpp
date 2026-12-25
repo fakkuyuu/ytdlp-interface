@@ -28,7 +28,8 @@ inline void test_startup_windows(const std::filesystem::path &root, bool retain 
 		const auto title = retain && n == 42 ? emoji : "Test " + std::to_string(n);
 		assert(cache.save_data(url, {
 			{"columns", {{"website", "localhost"}, {"status", n == 12 ? "skip" : "queued"}, {"title", title}}},
-			{"media_title", title}, {"vidinfo", {{"id", n}, {"description", std::string(131072, 'x')}}}
+			{"media_title", title}, {"vidinfo", {{"id", n}, {"description", std::string(131072, 'x')},
+				{"live_status", n == 13 ? "post_live" : "was_live"}, {"availability", n == 14 ? "private" : "public"}}}
 		}));
 	}
 	// Removing this extra marker triggers a settings save at the end of restoration.
@@ -40,6 +41,10 @@ inline void test_startup_windows(const std::filesystem::path &root, bool retain 
 		{"ratelim_unit",0}, {"output_template","%(title)s.%(ext)s"}, {"max_concurrent_downloads",1},
 		{"cb_lengthyproc",false}, {"max_proc_dur",1000}, {"common_dl_options",true},
 		{"cb_autostart",false}, {"cb_queue_autostart",false}, {"unfinished_queue_items",input}};
+	// r32 column order and widths, plus a newer check than the cached metadata.
+	cfg["queue_columns"] = {{"order", json::array({0,1,9,2,10,3,5,6,7,8,4,11})},
+		{"widths", json::array({30,40,280,110,90,105,145,50,100,180,120,150})}};
+	cfg["queue_archives"][urls.at(15).get<std::string>()] = "Members only";
 	if(retain)
 	{
 		// One title comes from a real cached row and one from the saved index.
@@ -146,6 +151,13 @@ inline void test_startup_windows(const std::filesystem::path &root, bool retain 
 		assert(saved.at("unfinished_queue_items") == expected || (early && saved.at("unfinished_queue_items") == input));
 		if(retain)
 		{
+			const auto &archives = saved.at("queue_archives");
+			assert(archives.at(urls.at(13).get<std::string>()) == "post_live");
+			assert(archives.at(urls.at(14).get<std::string>()) == "Private");
+			assert(archives.at(urls.at(15).get<std::string>()) == "Members only");
+			const auto &layout = saved.at("queue_columns");
+			assert(layout.at("archive") == true && layout.at("order") == json::array({0,1,9,2,10,3,12,5,6,7,8,4,11}));
+			std::cout << "Windows GUI: archive states, saved override and r32 column migration OK" << std::endl;
 			const auto &titles = saved.at("completed_queue_titles");
 			assert(saved.at("cb_keep_done") == true && titles.size() == 2);
 			assert(titles.at(urls.at(42).get<std::string>()) == emoji && titles.at(sentinel) == uncached);

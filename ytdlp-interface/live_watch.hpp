@@ -166,6 +166,15 @@ namespace live_watch
 		std::string exe, ffmpeg, proxy, browser, cookies;
 		bool quickjs = false;
 	};
+	inline std::string archive_url(const std::string &id)
+	{
+		if(valid_id(id)) return video_url(id);
+		if(!id.starts_with("twitch:")) return {};
+		const auto num = id.substr(7);
+		if(num.empty() || num.size() > 20 || num.find_first_not_of("0123456789") != num.npos) return {};
+		return "https://www.twitch.tv/videos/" + num;
+	}
+
 	struct request
 	{
 		std::string url;
@@ -189,7 +198,7 @@ namespace live_watch
 				"--socket-timeout", "12", "--extractor-retries", "1"};
 			if(scan()) a.push_back("--no-warnings");
 			if(direct_live && (!scan() || archive())) throw std::invalid_argument("Invalid live probe");
-			if(archive() && (!scan() || !valid_id(archive_id))) throw std::invalid_argument("Archive video ID");
+			if(archive() && (!scan() || archive_url(archive_id).empty())) throw std::invalid_argument("Archive video ID");
 			auto extra = scan() ? std::vector<std::string>{} : (profile ? *profile : cfg.custom).options();
 			auto specified = [&](std::string_view key) {
 				return std::any_of(extra.begin(), extra.end(), [key](const auto &arg) {
@@ -207,7 +216,7 @@ namespace live_watch
 			{
 				if(bin.quickjs) a.insert(a.end(), {"--js-runtimes", "quickjs"});
 				a.insert(a.end(), {"--encoding", "utf-8", "--no-playlist", "--simulate", "--skip-download",
-					"--print", "LW_ARCHIVE:%(id)s|%(live_status)s|%(availability)s", "--", video_url(archive_id)});
+					"--print", "LW_ARCHIVE:%(id)s|%(live_status)s|%(availability)s", "--", archive_url(archive_id)});
 				return a;
 			}
 			if(direct_live)
@@ -290,6 +299,7 @@ namespace live_watch
 		size_t revision = 0;
 		bool active() const { return current.has_value() || !pending.empty(); }
 		bool stopping() const { return current && current->state->stop; }
+		std::string current_id() const { return current ? current->req.archive_id : ""; }
 		bool checking(const std::string &id) const { return current && current->req.archive_id == id; }
 		std::string progress() const
 		{
@@ -303,12 +313,26 @@ namespace live_watch
 			std::unordered_set<std::string> wanted(ids.begin(), ids.end());
 			for(auto it = log.items.rbegin(); it != log.items.rend(); ++it)
 				if(!it->active() && valid_id(it->id) && wanted.erase(it->id)) pending.push_back(it->id);
+			reset_count();
+		}
+		void begin_queue(const std::vector<std::string> &ids)
+		{
+			if(active()) return;
+			std::unordered_set<std::string> seen;
+			for(const auto &id : ids)
+				if(!archive_url(id).empty() && seen.insert(id).second) pending.push_back(id);
+			reset_count();
+		}
+	private:
+		void reset_count()
+		{
 			total = pending.size();
 			completed = 0;
 			message = total ? "Checked " : "No finished recordings selected";
 			next = {};
 			++revision;
 		}
+	public:
 		void stop()
 		{
 			pending.clear();
@@ -323,6 +347,18 @@ namespace live_watch
 		}
 		void tick(instant now, recording_history &log, const launch_fn &launch, const std::string &stamp)
 		{
+			advance(now, launch, stamp, [&](const auto &id) { return find(log, id) != nullptr; },
+				[&](const auto &id, archive_info info) {
+					if(auto row = find(log, id))
+					{
+						row->archive = std::move(info);
+						log.changed();
+					}
+				});
+		}
+		template<class Eligible, class Apply>
+		void advance(instant now, const launch_fn &launch, const std::string &stamp, Eligible eligible, Apply apply)
+		{
 			if(current)
 			{
 				if(current->done.wait_for(seconds(0)) != std::future_status::ready) return;
@@ -335,17 +371,14 @@ namespace live_watch
 				catch(...) { out.error = "Worker failed"; }
 				++completed;
 				auto &id = finished.req.archive_id;
-				auto info = archive_info::classify(id, out.ok, out.archive_line, out.error, out.processing, stamp);
+				const auto marker_id = id.starts_with("twitch:") ? "v" + id.substr(7) : id;
+				auto info = archive_info::classify(marker_id, out.ok, out.archive_line, out.error, out.processing, stamp);
 				if(info.access == "rate_limited")
 				{
 					message = "Rate limited. Stopped at ";
 					pending.clear();
 				}
-				if(auto row = find(log, id))
-				{
-					row->archive = std::move(info);
-					log.changed();
-				}
+				apply(id, std::move(info));
 				next = now + seconds(2);
 			}
 			if(now < next) return;
@@ -355,7 +388,7 @@ namespace live_watch
 				req.archive_id = std::move(pending.front());
 				pending.pop_front();
 				++revision;
-				if(!find(log, req.archive_id)) { --total; continue; }
+				if(!eligible(req.archive_id)) { --total; continue; }
 				auto state = std::make_shared<control>();
 				try
 				{

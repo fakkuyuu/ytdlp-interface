@@ -41,6 +41,7 @@ struct lbqval_t
 	std::wstring url;
 	nana::paint::image *pimg {nullptr};
 	bool metadata_wait_highlight {false};
+	std::string last_archive;
 	operator const nana::paint::image *() const { return pimg; }
 	operator const nana::paint::image *() { return pimg; }
 	operator const std::wstring &() const { return url; }

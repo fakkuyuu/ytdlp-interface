@@ -1,5 +1,6 @@
 #include "gui.hpp"
 #include "youtube_ad.hpp"
+#include "queue_archive.hpp"
 #include <nana/gui/filebox.hpp>
 #include <TlHelp32.h>
 #include "live_ui.hpp"
@@ -347,6 +348,7 @@ void GUI::make_form()
 			return;
 		}
 		g_exiting = true;
+		if(queue_checks) queue_checks->shutdown();
 		if(live) { live->shutdown(); live_save_log(); }
 		t_load_qitem_data.stop();
 		startup.cancel();
@@ -1518,11 +1520,12 @@ void GUI::make_message_handlers()
 	msg.make_before(WM_LBQ_NEWITEM, [&](UINT, WPARAM cat, LPARAM url, LRESULT *)
 	{
 		auto stridx {std::to_string(lbq.at(cat).size() + 1)};
-		lbq.at(cat).append({stridx, "...", "...", "", "...", "...", "...", "...", "...", "...", "...", "..."});
+		lbq.at(cat).append({stridx, "...", "...", "", "...", "...", "...", "...", "...", "...", "...", "...", "---"});
 		auto item = lbq.at(cat).back();
 		lbq.set_queue_cell(item, 3, "queued");
 		lbq.mark_rows_dirty();
 		item.value(lbqval_t {*reinterpret_cast<std::wstring*>(url), nullptr});
+		lbq.set_queue_cell(item, 12, queue_archive::key(nana::to_utf8(item.value<lbqval_t>().url)).empty() ? "---" : "Unchecked");
 		//adjust_lbq_headers();
 		return false;
 	});

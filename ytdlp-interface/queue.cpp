@@ -2,6 +2,8 @@
 #include "queue_access.hpp"
 #include "queue_columns.hpp"
 #include "queue_channel.hpp"
+#include "queue_archive.hpp"
+#include "live_watch.hpp"
 #include "queue_text.hpp"
 #include "queue_drag.hpp"
 #include "history_preview.hpp"
@@ -32,16 +34,14 @@ void GUI::queue_make_listbox()
 	lbq.append_header("Channel", scale(180));
 	lbq.append_header("Upload date", scale(110));
 	lbq.append_header("Date added", scale(150));
+	lbq.append_header("Archive", scale(142));
 	lbq.column_movable(true);
 	lbq.column_resizable(true);
-	auto order = conf.column_order;
-	std::sort(order.begin(), order.end());
-	bool valid_order = order.size() == lbq.column_size();
-	for(size_t i = 0; valid_order && i < order.size(); ++i) valid_order = order[i] == i;
+	const auto order = queue_archive::order(conf.column_order);
 	for(size_t i = 0; i < lbq.column_size(); ++i)
 	{
-		if(valid_order) lbq.move_column(conf.column_order[i], i);
-		if(conf.column_widths.size() == lbq.column_size())
+		if(lbq.column_at(i, true).position(false) != order[i]) lbq.move_column(order[i], i);
+		if(i < conf.column_widths.size())
 			lbq.column_at(i).width(scale(std::clamp(conf.column_widths[i], 16u, 8192u)));
 		lbq.set_sort_compare(i, [i](const std::string &a, std::any *, const std::string &b, std::any *, bool reverse)
 		{
@@ -51,6 +51,7 @@ void GUI::queue_make_listbox()
 	lbq.column_at(9).visible(conf.col_channel);
 	lbq.column_at(10).visible(conf.col_uploaded);
 	lbq.column_at(11).visible(conf.col_added);
+	lbq.column_at(queue_archive::column).visible(conf.col_archive);
 	lbq.column_at(4).visible(conf.col_eta);
 	lbq.column_at(5).visible(conf.col_format);
 	lbq.column_at(6).visible(conf.col_format_note);
@@ -236,6 +237,42 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 	m.item_pixels(24);
 	bool pick_local = false;
 	m.append("Add local videos to encode...", [&](menu::item_proxy) { pick_local = true; });
+	if(queue_checks && queue_checks->active())
+	{
+		m.append("Stop archive checks (" + queue_checks->progress() + ")",
+			[this](menu::item_proxy) { queue_checks->stop(); }).enabled(!queue_checks->stopping());
+	}
+	else
+	{
+		auto eligible = [&](const std::wstring &url) {
+			if(!bottoms.contains(url)) return std::string{};
+			const auto &bot = bottoms.at(url);
+			if(bot.local_file || bot.is_playlist() || bot.is_ytchan || bot.is_yttab) return std::string{};
+			return queue_archive::key(nana::to_utf8(url));
+		};
+		std::vector<std::string> selected, all;
+		for(const auto &url : selected_queue_urls())
+			if(auto id = eligible(url); !id.empty()) selected.push_back(std::move(id));
+		for(size_t c = 0; c < lbq.size_categ(); ++c)
+			for(auto row : lbq.at(c))
+				if(auto id = eligible(row.value<lbqval_t>().url); !id.empty()) all.push_back(std::move(id));
+		auto begin = [this](const auto &ids) {
+			if(ids.empty() || g_exiting) return;
+			if(!queue_checks) queue_checks = std::make_shared<live_watch::archive_checks>();
+			queue_checks->begin_queue(ids);
+			if(!conf.col_archive)
+			{
+				conf.col_archive = true;
+				lbq.column_at(queue_archive::column).visible(true);
+				save_queue = true;
+			}
+		};
+		if(!selected.empty())
+			m.append(selected.size() == 1 ? "Check archive" : "Check selected archives",
+				[begin, selected](menu::item_proxy) { begin(selected); });
+		if(!all.empty())
+			m.append("Check all archives", [begin, all](menu::item_proxy) { begin(all); });
+	}
 	m.append_splitter();
 	auto sel {lbq.selected()};
 	if(!sel.empty() && !thr_menu_start_stop.joinable())
@@ -950,6 +987,7 @@ nlohmann::json GUI::snapshot_queue_entries(const std::unordered_set<std::wstring
 			const auto url = nana::to_utf8(wide);
 			qline_t columns;
 			for(size_t i = 0; i < columns.size(); ++i) columns[i] = item.text(i+1);
+			columns.back() = item.value<lbqval_t>().last_archive;
 			json data;
 			auto &bottom = bottoms.at(wide);
 			if(!bottom.started && !bottom.info_thread.joinable() && !bottom.dl_thread.joinable())
@@ -1151,6 +1189,7 @@ void GUI::apply_removal_history()
 				if(cols[8].empty() || cols[8] == "---") cols[8] = queue_columns::channel(info);
 				if(cols[9].empty() || cols[9] == "---") cols[9] = queue_columns::upload_date(info);
 				if(cols[10].empty()) cols[10] = "---";
+				if(cols[11].empty()) cols[11] = bottom.is_playlist() ? "---" : queue_archive::metadata(info);
 				if(done) cols[2] = "done";
 				else if(cols[2] != "skip" && cols[2] != "error" && !cols[2].starts_with("stopped")) cols[2] = "queued";
 				for(size_t i = 0; i < cols.size(); ++i) lbq.set_queue_cell(item, i + 1, cols[i]);
@@ -1434,6 +1473,7 @@ void GUI::make_columns_menu(nana::menu *m)
 		extra("Channel", 9, conf.col_channel);
 		extra("Upload date", 10, conf.col_uploaded);
 		extra("Date added", 11, conf.col_added);
+		extra("Archive", queue_archive::column, conf.col_archive);
 		m->append_splitter();
 		m->append("ETA", [this](menu::item_proxy ip)
 		{
@@ -1510,7 +1550,7 @@ void GUI::append_startup_row(queue_storage::startup_reader::row row)
 	auto number = std::to_string(category.size() + 1);
 	const auto date = conf.queue_added_dates.find(row.url);
 	category.append({number, "...", "...", "", "...", "...", "...", "...", "...", "...", "...",
-		date == conf.queue_added_dates.end() ? "---" : date->second});
+		date == conf.queue_added_dates.end() ? "---" : date->second, "---"});
 	auto item = category.back();
 	item.value(lbqval_t {url, nullptr});
 	lbq.set_queue_cell(item, 3, row.completed ? "done" : "queued");
@@ -1521,6 +1561,13 @@ void GUI::append_startup_row(queue_storage::startup_reader::row row)
 			row.url : queue_text::display(it->second), "", " ", "---", "---", "---", "---", "---", "---"});
 	}
 	const bool restored = row.data.is_object() && restore_cached_item(bottom, std::move(row.data), row.completed, &item);
+	const auto saved = conf.queue_archives.find(row.url);
+	if(bottom.local_file || bottom.is_playlist() || bottom.is_ytchan || bottom.is_yttab)
+		lbq.set_queue_cell(item, queue_archive::column, "---");
+	else if(saved != conf.queue_archives.end() && queue_archive::lookup(saved->second))
+		lbq.set_queue_cell(item, queue_archive::column, saved->second);
+	else if(!restored)
+		lbq.set_queue_cell(item, queue_archive::column, queue_archive::key(row.url).empty() ? "---" : "Unchecked");
 	if(bottom.local_file)
 	{
 		if(!restored) describe_local(bottom);
@@ -1640,6 +1687,7 @@ bool GUI::queue_save()
 		conf.column_widths.push_back(MulDiv(lbq.column_at(i).width(), 96, nana::API::screen_dpi(true)));
 	}
 	conf.queue_added_dates.clear();
+	conf.queue_archives.clear();
 	conf.completed_queue_titles.clear();
 	conf.unfinished_queue_items.clear();
 
@@ -1654,6 +1702,8 @@ bool GUI::queue_save()
 			{
 				auto url = nana::to_utf8(item.value<lbqval_t>().url);
 				if(status == "done") conf.completed_queue_titles[url] = queue_text::storage(item.text(2));
+				const auto &archive = item.value<lbqval_t>().last_archive;
+				if(archive != "Unchecked" && queue_archive::lookup(archive)) conf.queue_archives[url] = archive;
 				auto date = item.text(11);
 				if(!date.empty() && date != "---") conf.queue_added_dates[url] = date;
 				urls.push_back(std::move(url));

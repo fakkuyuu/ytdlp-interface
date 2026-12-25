@@ -44,6 +44,20 @@ void GUI::live_save_log()
 	else book.dirty = false;
 }
 
+live_watch::tools GUI::watch_tools(bool quickjs) const
+{
+	live_watch::tools bin;
+	bin.exe = nana::to_utf8(conf.ytdlp_path.wstring());
+	bin.ffmpeg = nana::to_utf8(conf.ffmpeg_path.wstring());
+	if(conf.cb_proxy) bin.proxy = nana::to_utf8(conf.proxy);
+	if(conf.com_cookies && conf.com_cookies < com_cookies_options.size())
+		bin.browser = nana::to_utf8(com_cookies_options[conf.com_cookies]) + conf.cookie_options;
+	else if(conf.cb_cookies) bin.cookies = nana::to_utf8(conf.cookies_path.wstring());
+	std::error_code ec;
+	bin.quickjs = quickjs && fs::exists(conf.ytdlp_path.parent_path() / "qjs.exe", ec);
+	return bin;
+}
+
 void GUI::live_tick()
 {
 	live_init();
@@ -56,16 +70,7 @@ void GUI::live_tick()
 	std::snprintf(stamp, sizeof(stamp), "%02d:%02d:%02d", int(t.wHour), int(t.wMinute), int(t.wSecond));
 	auto launch = [&](const live_watch::request &req, live_watch::token state)
 	{
-		live_watch::tools bin;
-		bin.exe = nana::to_utf8(conf.ytdlp_path.wstring());
-		bin.ffmpeg = nana::to_utf8(conf.ffmpeg_path.wstring());
-		if(conf.cb_proxy) bin.proxy = nana::to_utf8(conf.proxy);
-		if(conf.com_cookies && conf.com_cookies < com_cookies_options.size())
-			bin.browser = nana::to_utf8(com_cookies_options[conf.com_cookies]) + conf.cookie_options;
-		else if(conf.cb_cookies) bin.cookies = nana::to_utf8(conf.cookies_path.wstring());
-		std::error_code ec;
-		bin.quickjs = (!req.scan() || req.archive() || req.direct_live) && fs::exists(conf.ytdlp_path.parent_path() / "qjs.exe", ec);
-		auto args = req.args(bin, watch.cfg);
+		auto args = req.args(watch_tools(!req.scan() || req.archive() || req.direct_live), watch.cfg);
 		return std::async(std::launch::async, [req, args = std::move(args), state] {
 			return live_watch::run(req, args, state);
 		});

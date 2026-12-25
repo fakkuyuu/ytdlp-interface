@@ -716,6 +716,8 @@ void settings_t::to_json(nlohmann::json &j) const
 		j["outpaths"].push_back(to_utf8(path));
 	j["get_releases_at_startup"] = get_releases_at_startup;
 	j["queue_added_dates"] = queue_added_dates;
+	j["queue_archives"] = queue_archives;
+	j["queue_columns"]["archive"] = col_archive;
 	j["completed_queue_titles"] = completed_queue_titles;
 	j["queue_columns"]["order"] = column_order;
 	j["queue_columns"]["widths"] = column_widths;
@@ -889,6 +891,10 @@ void settings_t::from_json(const nlohmann::json &j)
 			dpi = j["window"]["dpi"];
 		else dpi = nana::api::screen_dpi(true);
 	}
+	queue_archives.clear();
+	if(j.contains("queue_archives") && j["queue_archives"].is_object())
+		for(auto &[url, label] : j["queue_archives"].items())
+			if(label.is_string()) queue_archives[url] = label.get<std::string>();
 	completed_queue_titles.clear();
 	if(j.contains("completed_queue_titles") && j["completed_queue_titles"].is_object())
 		for(auto &[url, title] : j["completed_queue_titles"].items())
@@ -899,12 +905,13 @@ void settings_t::from_json(const nlohmann::json &j)
 	if(j.contains("queue_columns") && j["queue_columns"].is_object())
 	{
 		const auto &columns = j["queue_columns"];
+		col_archive = columns.value("archive", true);
 		col_channel = columns.value("channel", false);
 		col_uploaded = columns.value("upload_date", false);
 		col_added = columns.value("date_added", false);
 		auto load_values = [&](const char *key, std::vector<unsigned> &out)
 		{
-			if(columns.contains(key) && columns[key].is_array() && columns[key].size() == 12 &&
+			if(columns.contains(key) && columns[key].is_array() && (columns[key].size() == 12 || columns[key].size() == 13) &&
 				std::all_of(columns[key].begin(), columns[key].end(), [](const auto &v) { return v.is_number_unsigned(); }))
 				out = columns[key].get<std::vector<unsigned>>();
 		};

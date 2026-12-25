@@ -1,5 +1,7 @@
 ﻿#include "gui.hpp"
 #include "queue_status_cell.hpp"
+#include "queue_archive.hpp"
+#include "live_archive_cell.hpp"
 #include "util.hpp"
 #include <codecvt>
 #include <Windows.h>
@@ -443,6 +445,18 @@ nana::listbox::item_proxy Listbox::at(const index_pair &abs_pos)
 void widgets::Listbox::set_queue_cell(item_proxy item, size_t column, std::string value)
 {
 	if(sort_col() == column) mark_rows_dirty();
+	if(column == queue_archive::column)
+	{
+		const bool checking = value == "Checking...";
+		auto &previous = item.value<lbqval_t>().last_archive;
+		const auto *info = queue_archive::lookup(value);
+		if(!checking) previous = info ? value : "---";
+		if(info || checking)
+			item.text(column, live_watch::archive_cell(info ? *info : live_watch::archive_info{}, checking,
+				GUI::conf.queue_colors.colors(theme::is_dark()), theme::is_dark()));
+		else item.text(column, nana::listbox::cell{"---"});
+		return;
+	}
 	if(column != 3)
 	{
 		item.text(column, std::move(value));
@@ -581,6 +595,8 @@ void Listbox::refresh_theme()
 			if(el.value_ptr<lbqval_t>())
 			{
 				if(palette_changed) set_queue_cell(el, 3, el.text(3));
+				if(column_size() > queue_archive::column)
+					set_queue_cell(el, queue_archive::column, el.text(queue_archive::column));
 				continue;
 			}
 			el.bgcolor(theme::lbbg);
