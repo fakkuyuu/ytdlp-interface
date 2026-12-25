@@ -7,6 +7,7 @@
 #include "format_selection.hpp"
 #include <iostream>
 #include "live_diagnostics.hpp"
+#include "exit_confirmation.hpp"
 int main(int argc, char **argv)
 {
 	// On Windows the same test executable acts as a deterministic yt-dlp child.
@@ -74,6 +75,7 @@ LW_FILE:"D:\\Custom path\\test.mkv"
 		}
 		return 2;
 	}
+	test_exit_confirmation();
 	test_recording_diagnostics();
 	test_live_archive();
 	test_format_preview();

@@ -233,7 +233,7 @@ inline void test_live_watch()
 	};
 	auto tick = [&](int t) { m.tick(instant{} + seconds(t), "10:00:00", launch); };
 	tick(0);
-	assert(starts.size() == 2 && starts[0].scan() && starts[1].scan());
+	assert(starts.size() == 2 && starts[0].scan() && starts[1].scan() && !m.recordings());
 	replies[0]->set_value(page);
 	replies[1]->set_value(page);
 	tick(1);

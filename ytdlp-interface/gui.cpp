@@ -300,6 +300,8 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 
 	if(!bottom.started)
 	{
+		if(g_exiting) return false;
+		exit_confirmation::download transfer(active_downloads);
 		if(qurl == url)
 			btndl.caption("Stop download");
 		bottom.started_on_add = on_add;
@@ -743,9 +745,11 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 			queue_save_item(bottom, {item.text(1), item.text(2), "queued", "---",
 				item.text(5), item.text(6), item.text(7), item.text(8)});
 
-		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url, expected_files, collection, on_add]
+		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url, expected_files, collection, on_add,
+			transfer = std::move(transfer)]() mutable
 		{
 			queue_access::worker access;
+			if(g_exiting) return;
 			working = true;
 			auto ca {tbpipe.colored_area_access()};
 			bool ca_change {false};
@@ -769,6 +773,7 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 					btndl.caption("Start download");
 				bottom.started = false;
 				working = false;
+				transfer.finish();
 				if(bottom.dl_thread.joinable())
 					bottom.dl_thread.detach();
 				return;
@@ -1040,9 +1045,7 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 				if(qurl == url)
 					btndl.caption("Start download");
 				bottom.started = false;
-				if(on_add)
-					added_download_finished = true;
-				else if(!start_next_urls(url)) // if no more urls are startable
+				if(!on_add && !start_next_urls(url)) // if no more urls are startable
 				{
 					if(pwr_shutdown || pwr_hibernate || pwr_sleep)
 					{
@@ -1054,10 +1057,13 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 							start_suspend_fm = true;
 					}
 				}
+				// Let the UI recheck the whole queue before auto-exit, including
+				// any successor started above and downloads added during this one.
+				transfer.finish();
+				if(on_add || (close_when_finished && !live_enabled))
+					check_queue_end = true;
 				if(working && bottom.dl_thread.joinable())
 					bottom.dl_thread.detach();
-				if(!on_add && close_when_finished && !live_enabled)
-					close();
 			}
 		});
 		return true; // started
@@ -2489,7 +2495,7 @@ void GUI::taskbar_overall_progress()
 
 void GUI::process_added_downloads()
 {
-	if((pending_added_urls.empty() && !added_download_finished) || g_exiting || !queue_loaded ||
+	if((pending_added_urls.empty() && !check_queue_end) || g_exiting || !queue_loaded ||
 		queue_autostart_pending || queue_menu_open || thr_queue_remove.joinable() || thr_menu_start_stop.joinable())
 		return;
 
@@ -2522,7 +2528,7 @@ void GUI::process_added_downloads()
 		if(bottom.vidinfo.empty() && bottom.playlist_info.empty()) continue;
 		if(process_queue_item(url, true)) ++active;
 	}
-	if(pending_added_urls.empty() && added_download_finished.exchange(false) && !active)
+	if(pending_added_urls.empty() && check_queue_end.exchange(false) && !active && !active_downloads)
 	{
 		access.unlock();
 		if(close_when_finished && !live_enabled) close();

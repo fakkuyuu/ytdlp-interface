@@ -186,8 +186,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 		return false;
 	};
 
-	gui.events().unload([&]
+	gui.events().unload([&](const nana::arg_unload &arg)
 	{
+		if(arg.cancel) return;
 		if(!gui.fn_write_conf() && errno)
 		{
 			std::string error {std::strerror(errno)};

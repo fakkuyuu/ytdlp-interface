@@ -5,6 +5,12 @@
 #include "live_ui.hpp"
 
 
+exit_confirmation::activity GUI::active_transfers() const
+{
+	return {active_downloads.load(), live ? live->recordings() : 0};
+}
+
+
 void GUI::make_form()
 {
 	using widgets::theme;
@@ -318,9 +324,11 @@ void GUI::make_form()
 	events().unload([&](const arg_unload &arg)
 	{
 		if(g_exiting) return;
-		if(live && live->recordings() && MessageBoxW(hwnd,
-			L"Stop active live recordings and exit? Unfinished recordings may remain as .part files.",
-			L"Live watch", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+		if(arg.cancel || thr_queue_remove.joinable() || !exit_prompt.allow(active_transfers(), [this](const std::wstring &text)
+		{
+			return MessageBoxW(hwnd, text.c_str(), L"ytdlp-interface - Confirm exit",
+				MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+		}))
 		{
 			arg.cancel = true;
 			return;
@@ -333,11 +341,6 @@ void GUI::make_form()
 		{
 			bottom.second->working_info = false;
 			bottom.second->working = false;
-		}
-		if(thr_queue_remove.joinable())
-		{
-			arg.cancel = true;
-			return;
 		}
 		RevokeDragDrop(hwnd);
 		conf.zoomed = is_zoomed(true);
@@ -1351,7 +1354,7 @@ void GUI::make_message_handlers()
 		{
 			if(conf.esckey_action)
 			{
-				if(conf.esckey_action == 1)
+				if(conf.esckey_action == 1 && !active_transfers().busy())
 				{
 					if((::widgets::msgbox {*this, "Escape key confirmation", MB_YESNO} << "Do you want to exit?")() == IDYES)
 					{

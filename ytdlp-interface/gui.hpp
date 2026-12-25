@@ -17,6 +17,7 @@
 #include "util.hpp"
 #include "queue_startup.hpp"
 #include "fork_update.hpp"
+#include "exit_confirmation.hpp"
 
 #undef min
 #undef max
@@ -51,6 +52,9 @@ private:
 	std::string inet_error, url_latest_ffmpeg, url_latest_ytdlp, url_latest_deno, url_latest_ytdlp_relnotes, url_latest_deno_relnotes;
 	std::wstring drop_cliptext_temp, lbq_url_to_select, lbq_erase_url_to_select;
 	std::atomic_int active_info_threads {0}, total_info_threads {0}, loading_cached_items {0};
+	std::atomic_size_t active_downloads {0};
+	exit_confirmation::prompt exit_prompt;
+	exit_confirmation::activity active_transfers() const;
 	std::atomic_bool save_queue {false}, queue_write_failed {false}, metadata_activity_changed {false};
 	bool queue_loaded {false}, queue_write_warning_shown {false}, queue_autostart_pending {false};
 	std::wstringstream multiple_url_text;
@@ -322,7 +326,7 @@ private:
 	queue_storage::history removal_history() const { return queue_storage::history(infopath.parent_path() / "queue_history"); }
 	widgets::cbox start_on_add {queue_panel, "Start downloads on add"};
 	std::list<std::wstring> pending_added_urls;
-	std::atomic_bool added_download_finished {false};
+	std::atomic_bool check_queue_end {false};
 	void process_added_downloads();
 	widgets::Button undo_button {queue_panel, "", true}, redo_button {queue_panel, "", true};
 	widgets::Label undo_preview {queue_panel, ""}, redo_preview {queue_panel, ""};
