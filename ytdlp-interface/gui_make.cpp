@@ -355,6 +355,16 @@ void GUI::make_form()
 			bottom.second->working_info = false;
 			bottom.second->working = false;
 		}
+		// Local workers never call Nana. Join them before saving and before
+		// the legacy shutdown path can terminate a thread with an open file.
+		for(auto &entry : bottoms)
+		{
+			auto &bot = *entry.second;
+			if(!bot.local_file) continue;
+			if(bot.dl_thread.joinable()) bot.dl_thread.join();
+			bot.encoding.reset();
+			bot.started = false;
+		}
 		RevokeDragDrop(hwnd);
 		conf.zoomed = is_zoomed(true);
 		if(conf.zoomed || is_zoomed(false)) restore();
@@ -835,7 +845,7 @@ void GUI::make_form_bottom()
 			on_btn_dl(bottoms.current().url);
 	});
 
-	btn_ytfmtlist.events().click([this] { fm_formats(); });
+	btn_ytfmtlist.events().click([this] { if(!bottoms.current().local_file) fm_formats(); });
 
 	l_outpath.events().click([&]
 	{
@@ -1197,7 +1207,7 @@ void GUI::make_message_handlers()
 		{
 			if(GetAsyncKeyState(VK_CONTROL) & 0xff00)
 			{
-				if(bottoms.current().btnfmt_visible())
+				if(!bottoms.current().local_file && bottoms.current().btnfmt_visible())
 					fm_formats();
 			}
 		}

@@ -108,7 +108,9 @@ void GUI::gui_bottoms::show(std::wstring key)
 	gui->cbargs.check(bot.cbargs);
 	gui->com_args.caption(bot.argset);
 	gui->bot_showing = false;
-	if(conf.common_dl_options)
+	if(bot.local_file)
+		gui->gpopt.caption("Local encode  |  MP4  |  Custom ffmpeg_o: or HEVC QSV Main10");
+	else if(conf.common_dl_options)
 		gui->gpopt.caption("Download options");
 	else
 	{
@@ -124,10 +126,12 @@ void GUI::gui_bottoms::show(std::wstring key)
 		gui->l_outpath.tooltip("Custom file name:\n<bold>" + bot.outfile.filename().string() +
 			"</>\n(this overrides the output template from the settings)");
 	}
-	gui->show_btnfmt(!bot.vidinfo.empty());
+	gui->show_btnfmt(!bot.local_file && !bot.vidinfo.empty());
 	if(!conf.common_dl_options && gui->lbq.item_count() > 1)
 		gui->show_btncopy(true);
-	gui->btndl.caption(bot.started ? "Stop download" : "Start download");
+	if(bot.local_file)
+		gui->btndl.caption(bot.started ? "Stop encode" : "Start encode");
+	else gui->btndl.caption(bot.started ? "Stop download" : "Start download");
 }
 
 
@@ -141,6 +145,14 @@ GUI::gui_bottom &GUI::gui_bottoms::add(std::wstring url)
 		auto &pbot {bottoms[url] = std::make_unique<gui_bottom>(*gui)};
 		insertion_order.push_back(url);
 		pbot->url = url;
+		// Explorer supplies absolute file paths. Keep them as queue keys so
+		// copying a local item always yields the original path.
+		if(!url.empty() && fs::path(url).is_absolute() && url.find(L"://") == url.npos)
+		{
+			pbot->local_file = true;
+			pbot->working_info = false;
+			return *pbot;
+		}
 		pbot->is_ytlink = gui->is_ytlink(url);
 		pbot->is_ytplaylist = pbot->is_ytlink && (url.find(L"?list=") != -1 || url.find(L"&list=") != -1);
 		pbot->is_ytchan = gui->is_ytchan(url);

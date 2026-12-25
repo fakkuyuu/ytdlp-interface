@@ -29,6 +29,7 @@ const std::string ytdlp_fname {X64 ? (win7 ? "yt-dlp_win7.exe" : "yt-dlp.exe") :
 
 
 namespace live_watch { class monitor; }
+namespace local_encode { struct state; }
 
 class GUI : public themed_form, IDropTarget
 {
@@ -68,7 +69,9 @@ private:
 		thr_queue_remove, thr_ver_deno, thr_releases_deno, thr_updater_deno;
 	CComPtr<ITaskbarList3> i_taskbar;
 	DWORD last_ad_clipboard {0}, live_clipboard {0};
-	bool live_dialog_open = false;
+	bool live_dialog_open = false, dropping_files = false, dropping_link = false;
+	std::atomic_size_t local_serial {0};
+	std::atomic_bool local_jobs {false};
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
 	const std::string ver_tag {"v2.21.0"}, title {"ytdlp-interface " + ver_tag.substr(0, 5)};
 	const unsigned MINW {900}, MINH {700}; // min client area size
@@ -105,7 +108,9 @@ private:
 	public:
 		gui_bottom(GUI &gui);
 
-		bool startup_missing_info {false};
+		bool startup_missing_info {false}, local_file {false};
+		std::atomic_size_t local_order {0};
+		std::shared_ptr<local_encode::state> encoding;
 		bool is_ytlink {false}, use_strfmt {false}, received_procmsg {false}, info_thread_active {false}, is_gen_playlist {false},
 			is_ytplaylist {false}, is_ytchan {false}, is_bcplaylist {false}, is_bclink {false}, is_bcchan {false}, is_yttab {false},
 			is_scplaylist {false}, cbtime {false}, cbthumb {false}, cbsubs {false}, cbkeyframes {false}, cbmp3 {false}, cbargs {false};
@@ -328,6 +333,11 @@ private:
 	std::list<std::wstring> pending_added_urls;
 	std::atomic_bool check_queue_end {false};
 	void process_added_downloads();
+	void add_local_files(const std::vector<fs::path> &paths);
+	void describe_local(gui_bottom &bottom);
+	void local_tick();
+	void begin_local(gui_bottom &bottom);
+	void schedule_local(gui_bottom &bottom);
 	widgets::Button undo_button {queue_panel, "", true}, redo_button {queue_panel, "", true};
 	widgets::Label undo_preview {queue_panel, ""}, redo_preview {queue_panel, ""};
 	bool history_dirty {true};
@@ -468,6 +478,7 @@ public:
 	HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL, DWORD *effect) override
 	{
 		if(live_dialog_open && effect) *effect = DROPEFFECT_NONE;
+		else if(dropping_files && effect) *effect &= DROPEFFECT_COPY;
 		return S_OK;
 	}
 	HRESULT STDMETHODCALLTYPE Drop(IDataObject*, DWORD, POINTL, DWORD*) override;

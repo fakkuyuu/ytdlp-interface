@@ -10,6 +10,7 @@
 #include "exit_confirmation.hpp"
 #include "live_fallback.hpp"
 #include "download_progress.hpp"
+#include "local_encode.hpp"
 int main(int argc, char **argv)
 {
 	// On Windows the same test executable acts as a deterministic yt-dlp child.
@@ -92,6 +93,7 @@ LW_FILE:"D:\\Custom path\\test.mkv"
 		return 2;
 	}
 	test_download_progress();
+	test_local_encode();
 	test_live_fallback();
 	test_exit_confirmation();
 	test_recording_diagnostics();

@@ -5,6 +5,7 @@
 #include "queue_text.hpp"
 #include "queue_drag.hpp"
 #include "history_preview.hpp"
+#include "local_encode.hpp"
 #include <codecvt>
 #include <nana/gui/filebox.hpp>
 
@@ -233,6 +234,9 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 	std::vector<std::string> watch_links;
 	::widgets::Menu m;
 	m.item_pixels(24);
+	bool pick_local = false;
+	m.append("Add local videos to encode...", [&](menu::item_proxy) { pick_local = true; });
+	m.append_splitter();
 	auto sel {lbq.selected()};
 	if(!sel.empty() && !thr_menu_start_stop.joinable())
 	{
@@ -316,7 +320,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 				ShellExecuteW(NULL, L"open", file.wstring().data(), NULL, NULL, SW_NORMAL);
 			});
 
-			if(!bottom.started && !bottom.is_ytplaylist && !bottom.is_bcplaylist && !bottom.is_ytchan && 
+			if(!bottom.local_file && !bottom.started && !bottom.is_ytplaylist && !bottom.is_bcplaylist && !bottom.is_ytchan &&
 				!bottom.is_yttab && !bottom.is_bcchan)
 			{
 				m.append("Set file name of " + item_name, [&](menu::item_proxy)
@@ -336,7 +340,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 				});
 			}
 
-			if(item.text(3) != "error" || !bottom.vidinfo.empty())
+			if(!bottom.local_file && (item.text(3) != "error" || !bottom.vidinfo.empty()))
 			{
 				m.append_splitter();
 				if(bottom.is_ytplaylist || bottom.is_bcplaylist || bottom.is_scplaylist || bottom.is_gen_playlist)
@@ -433,7 +437,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 					vidsel_item = {&m, vidsel_item.pos};				
 			}
 
-			if(item.text(2) != "...")
+			if(!bottom.local_file && item.text(2) != "...")
 			{
 				m.append("Refresh (reacquire data)", [&, url](menu::item_proxy ip)
 				{
@@ -663,6 +667,8 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 	{
 		const auto urls = selected_queue_urls();
 		const bool multiple = urls.size() > 1;
+		const bool has_local = std::any_of(urls.begin(), urls.end(),
+			[this](const auto &url) { return bottoms.contains(url) && bottoms.at(url).local_file; });
 		auto open_links = [this](const std::vector<std::wstring> &links, bool channels, size_t missing = 0)
 		{
 			const auto title = channels ? L"Open channel" : L"Open URL";
@@ -694,7 +700,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 				MessageBoxW(hwnd, message.c_str(), title, MB_OK | MB_ICONWARNING);
 			}
 		};
-		m.append(multiple ? "Open URLs" : "Open URL", [open_links, urls](menu::item_proxy)
+		if(!has_local) m.append(multiple ? "Open URLs" : "Open URL", [open_links, urls](menu::item_proxy)
 		{
 			open_links(urls, false);
 		});
@@ -714,7 +720,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 			}
 			return result;
 		};
-		m.append(multiple ? "Open channels" : "Open channel", [selected_channels, open_links](menu::item_proxy)
+		if(!has_local) m.append(multiple ? "Open channels" : "Open channel", [selected_channels, open_links](menu::item_proxy)
 		{
 			// Metadata may have arrived while the menu was open.
 			const auto channels = selected_channels();
@@ -722,11 +728,11 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 			for(const auto &link : channels.links) links.push_back(queue_columns::wide(link));
 			open_links(links, true, channels.missing);
 		}).enabled(!selected_channels().links.empty());
-		m.append(multiple ? "Watch channels live..." : "Watch channel live...", [&watch_links, selected_channels](menu::item_proxy)
+		if(!has_local) m.append(multiple ? "Watch channels live..." : "Watch channel live...", [&watch_links, selected_channels](menu::item_proxy)
 		{
 			watch_links = selected_channels().links;
 		}).enabled(!selected_channels().links.empty());
-		m.append(multiple ? "Copy URLs" : "Copy URL", [this, urls](menu::item_proxy)
+		m.append(has_local ? "Copy path(s) / URL(s)" : (multiple ? "Copy URLs" : "Copy URL"), [this, urls](menu::item_proxy)
 		{
 			copy_queue_urls(urls);
 		});
@@ -835,6 +841,15 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 	queue_menu_open = false;
 	vidsel_item.m = nullptr;
 	// Allow the queue timer to start downloads while the Live watch dialog is open.
+	if(pick_local)
+	{
+		nana::filebox fb {*this, true};
+		fb.title("Select local videos to encode");
+		fb.allow_multi_select(true);
+		fb.add_filter("Video files", local_encode::extensions);
+		auto paths = fb();
+		if(!paths.empty()) add_local_files(paths);
+	}
 	if(!watch_links.empty()) fm_live(watch_links);
 	return url_of_item_to_delete;
 }
@@ -1505,6 +1520,11 @@ void GUI::append_startup_row(queue_storage::startup_reader::row row)
 			row.url : queue_text::display(it->second), "", " ", "---", "---", "---", "---", "---", "---"});
 	}
 	const bool restored = row.data.is_object() && restore_cached_item(bottom, std::move(row.data), row.completed, &item);
+	if(bottom.local_file)
+	{
+		if(!restored) describe_local(bottom);
+		return;
+	}
 	if(restored || row.completed)
 		request_favicon(url);
 	else
@@ -1725,7 +1745,7 @@ void GUI::queue_remove_item(std::wstring url, bool save)
 				{
 					bottom.working = false;
 					bottom.dl_thread.join();
-					if(!qurl.empty())
+					if(!bottom.local_file && !qurl.empty() && bottoms.contains(qurl) && !bottoms.at(qurl).local_file)
 						on_btn_dl(qurl);
 				}
 

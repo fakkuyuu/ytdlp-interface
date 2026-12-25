@@ -3,6 +3,9 @@
 #include "queue_columns.hpp"
 #include "queue_text.hpp"
 #include "download_progress.hpp"
+#include "local_encode.hpp"
+#include "live_win.hpp"
+#include <shellapi.h>
 #include "icons.hpp"
 
 #include <regex>
@@ -299,6 +302,12 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 	auto &working {bottom.working};
 	auto &graceful_exit {bottom.graceful_exit};
 
+	if(bottom.local_file)
+	{
+		if(bottom.started) bottom.working = false;
+		else schedule_local(bottom);
+		return false;
+	}
 	if(!bottom.started)
 	{
 		if(g_exiting) return false;
@@ -1248,6 +1257,11 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 
 	if(item == lbq.empty_item || refresh)
 	{
+		if(refresh && bottoms.contains(url) && bottoms.at(url).local_file)
+		{
+			if(!bottoms.at(url).started) describe_local(bottoms.at(url));
+			return;
+		}
 		if(refresh)
 			lbq.set_line_text(url, {"...", "...", "", "...", "...", "...", "...", ""});
 		else SendMessage(hwnd, WM_LBQ_NEWITEM, cat, reinterpret_cast<LPARAM>(&url));
@@ -1298,6 +1312,11 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 		}
 
 		bottom.startup_missing_info = false;
+		if(bottom.local_file)
+		{
+			describe_local(bottom);
+			return;
+		}
 		bottom.working_info = true;
 		const bool has_data {restoring && (cached ? *cached : queue_store().has_data(to_utf8(url)))};
 		if(has_data)
@@ -2500,9 +2519,232 @@ void GUI::taskbar_overall_progress()
 }
 
 
+void GUI::add_local_files(const std::vector<fs::path> &paths)
+{
+	if(!queue_loaded || g_exiting || live_dialog_open || thr_queue_remove.joinable()) return;
+	auto batch = nlohmann::json::array();
+	std::wstring first;
+	unsigned skipped = 0;
+	// The last row can have a different preset from the one on screen.
+	const auto chosen = com_args.caption();
+	const bool enabled = cbargs.checked();
+	const auto folder = bottoms.current().outpath;
+	for(const auto &raw : paths)
+	{
+		std::error_code ec;
+		if(!raw.is_absolute() || !local_encode::supported(raw) || !fs::is_regular_file(raw, ec))
+		{
+			++skipped;
+			continue;
+		}
+		auto key = raw.lexically_normal().wstring();
+		if(first.empty()) first = key;
+		if(bottoms.contains(key)) continue;
+		add_url(key, false, false, 0, false, &batch);
+		auto &bot = bottoms.at(key);
+		bot.argset = chosen;
+		bot.cbargs = enabled;
+		bot.outpath = folder;
+	}
+	if(!batch.empty())
+	{
+		record_additions(batch);
+		queue_save();
+		adjust_lbq_headers();
+	}
+	if(!first.empty())
+	{
+		auto row = lbq.item_from_value(first);
+		if(row != lbq.empty_item)
+		{
+			row.select(true, true);
+			bottoms.show(first);
+			outbox.current(first);
+		}
+	}
+	if(skipped)
+	{
+		auto text = std::to_wstring(skipped) + L" missing or unsupported file(s) skipped.";
+		MessageBoxW(hwnd, text.c_str(), L"Local encode", MB_OK | MB_ICONINFORMATION);
+	}
+}
+
+
+void GUI::describe_local(gui_bottom &bot)
+{
+	fs::path source {bot.url};
+	std::error_code ec;
+	auto bytes = fs::file_size(source, ec);
+	auto ext = local_encode::utf8(source.extension());
+	if(!ext.empty()) ext.erase(0, 1);
+	bot.media_title = local_encode::utf8(source.filename());
+	bot.vidinfo = {{"title",bot.media_title},{"ext",ext},{"local_file",true}};
+	if(!ec) bot.vidinfo["filesize"] = bytes;
+	bot.working_info = false;
+	bot.queue_info_ready = true;
+	qline_t cols {"Local", queue_text::display(bot.media_title), "", " ", "Encode", "MP4", ext,
+		ec ? "---" : download_progress::size_text(static_cast<double>(bytes)), "Local file", "---"};
+	lbq.set_line_text(bot.url, cols, false);
+	if(qurl == bot.url) show_btnfmt(false);
+}
+
+
+void GUI::schedule_local(gui_bottom &bot)
+{
+	if(g_exiting || bot.started || bot.local_order) return;
+	bot.local_order = ++local_serial;
+	local_jobs = true;
+}
+
+
+void GUI::begin_local(gui_bottom &bot)
+{
+	const auto key = bot.url;
+	const auto folder = bot.outpath;
+	const auto options = bot.cbargs ? bot.argset : std::string{};
+	const auto ffmpeg = conf.ffmpeg_path / L"ffmpeg.exe";
+	auto state = std::make_shared<local_encode::state>();
+	bot.encoding = state;
+	bot.local_order = 0;
+	bot.started = bot.working = true;
+	bot.graceful_exit = false;
+	bot.prog_amount = 1000;
+	bot.progval = bot.progval_shadow = 0;
+	bot.progtext = "Starting local encode...";
+	bot.printed_path.clear();
+	if(!queue_store().clear_done(nana::to_utf8(key))) queue_write_failed = true;
+	restored_completed.erase(key);
+	lbq.set_line_text(key, {"", "", "started", " ", "", "", "", ""});
+	outbox.clear(key);
+	if(key == qurl)
+	{
+		btndl.caption("Stop encode");
+		prog.amount(1000);
+		prog.value(0);
+		prog.caption(bot.progtext);
+	}
+	save_queue = true;
+	taskbar_overall_progress();
+	if(i_taskbar && lbq.item_count() == 1) i_taskbar->SetProgressState(hwnd, TBPF_NORMAL);
+	try
+	{
+		bot.dl_thread = std::thread([&bot, key, folder, ffmpeg, options, state,
+			transfer = exit_confirmation::download(active_downloads)] {
+			try
+			{
+				const fs::path input {key};
+				const auto temp = state->file.prepare(input, folder);
+				auto args = local_encode::command(ffmpeg, input, temp, options);
+				auto cmd = live_watch::command_line(args);
+				state->append("[GUI] Local encode: " + local_encode::utf8(input) + "\n");
+				state->append(nana::to_utf8(cmd) + "\n");
+				local_encode::meter meter;
+				auto observe = [&](std::string_view line) {
+					if(!meter.feed(line, [&](const auto &d) { state->show(d); })) state->append(line);
+					return true;
+				};
+				auto ignore = [](ULONGLONG, ULONGLONG, std::string, int, int) {};
+				auto result = util::run_piped_process(cmd, &bot.working, nullptr, ignore, &bot.graceful_exit, {}, observe);
+				state->clean = bot.working && result != "failed";
+				state->ended = meter.ended;
+			}
+			catch(const std::exception &e) { state->append(std::string{"\n[GUI] "} + e.what() + "\n"); }
+			state->finished = true;
+		});
+	}
+	catch(const std::exception &e)
+	{
+		state->append(std::string{"[GUI] Cannot start encoder: "} + e.what() + "\n");
+		state->finished = true;
+	}
+}
+
+
+// Run under the queue timer's existing exclusive access. There is at most
+// one local encoder, even when Start all or several files are dropped.
+void GUI::local_tick()
+{
+	gui_bottom *next = nullptr;
+	unsigned active = 0;
+	bool running = false;
+	for(auto &entry : bottoms)
+	{
+		auto &bot = *entry.second;
+		if(!bot.local_file)
+		{
+			if(bot.started) ++active;
+			continue;
+		}
+		if(bot.local_order && (!next || bot.local_order < next->local_order)) next = &bot;
+		auto state = bot.encoding;
+		if(!state) continue;
+		const auto &key = bot.url;
+		const bool finished = state->finished;
+		std::string log;
+		download_progress::display d;
+		bool changed;
+		{
+			std::lock_guard guard {state->mutex};
+			log.swap(state->log);
+			changed = std::exchange(state->changed, false);
+			if(changed) d = state->latest;
+		}
+		if(!log.empty()) outbox.append(key, log);
+		if(finished)
+		{
+			if(bot.dl_thread.joinable()) bot.dl_thread.join();
+			std::uintmax_t size = 0;
+			try { bot.printed_path = state->file.publish(bot.working && state->clean, state->ended, size); }
+			catch(const std::exception &e) { outbox.append(key, std::string{"[GUI] "} + e.what() + "\n"); }
+			if(!bot.working)
+			{
+				d = {0, "stopped", " ", "Encode stopped"};
+				outbox.append(key, "\n[GUI] Stopped. Original file unchanged.\n");
+			}
+			else if(bot.printed_path.empty())
+			{
+				d = {0, "error", " ", "Encode failed  |  See output"};
+				outbox.append(key, "\n[GUI] No completed MP4. Check FFmpeg location, encoder and output folder.\n");
+			}
+			else
+			{
+				if(!queue_store().mark_done(nana::to_utf8(key))) queue_write_failed = true;
+				d = {1000, "done", " ", "100.0%  |  Done  |  " + download_progress::size_text(static_cast<double>(size))};
+				outbox.append(key, "\n[GUI] Saved: " + local_encode::utf8(bot.printed_path) + "\n");
+			}
+			changed = true;
+			bot.working = bot.started = false;
+			bot.encoding.reset();
+			if(key == qurl) btndl.caption("Start encode");
+			save_queue = check_queue_end = true;
+		}
+		else running = true;
+		if(changed)
+		{
+			bot.progval = d.value;
+			bot.progtext = d.caption;
+			if(key == qurl) { prog.value(d.value); prog.caption(d.caption); }
+			lbq.set_line_text(key, {"", "", d.status, d.eta, "", "", "", ""});
+			if(finished)
+			{
+				taskbar_overall_progress();
+				if(i_taskbar && lbq.item_count() == 1) i_taskbar->SetProgressState(hwnd, TBPF_NOPROGRESS);
+			}
+			else if(i_taskbar && lbq.item_count() == 1) i_taskbar->SetProgressValue(hwnd, d.value, 1000);
+		}
+	}
+	if(running) return;
+	if(!next) { local_jobs = false; return; }
+	if(active >= conf.max_concurrent_downloads) return;
+	auto row = lbq.item_from_value(next->url);
+	if(row == lbq.empty_item || row.checked() || row.text(3) == "skip") next->local_order = 0;
+	else begin_local(*next);
+}
+
+
 void GUI::process_added_downloads()
 {
-	if((pending_added_urls.empty() && !check_queue_end) || g_exiting || !queue_loaded ||
+	if((pending_added_urls.empty() && !check_queue_end && !local_jobs) || g_exiting || !queue_loaded ||
 		queue_autostart_pending || queue_menu_open || thr_queue_remove.joinable() || thr_menu_start_stop.joinable())
 		return;
 
@@ -2510,6 +2752,7 @@ void GUI::process_added_downloads()
 	// UI thread while workers are idle, without waiting for one to release the UI.
 	std::unique_lock access {queue_access::mutex, std::try_to_lock};
 	if(!access.owns_lock()) return;
+	if(local_jobs) local_tick();
 	unsigned active = 0;
 	for(const auto &entry : bottoms)
 		if(entry.second->started) ++active;
@@ -2535,7 +2778,7 @@ void GUI::process_added_downloads()
 		if(bottom.vidinfo.empty() && bottom.playlist_info.empty()) continue;
 		if(process_queue_item(url, true)) ++active;
 	}
-	if(pending_added_urls.empty() && check_queue_end.exchange(false) && !active && !active_downloads)
+	if(!local_jobs && pending_added_urls.empty() && check_queue_end.exchange(false) && !active && !active_downloads)
 	{
 		access.unlock();
 		if(close_when_finished && !live_enabled) close();
@@ -2546,6 +2789,31 @@ void GUI::process_added_downloads()
 
 void GUI::on_btn_dl(std::wstring url)
 {
+	if(bottoms.contains(url) && bottoms.at(url).local_file)
+	{
+		auto &current = bottoms.at(url);
+		if(current.started)
+		{
+			current.working = false;
+			for(auto &entry : bottoms) entry.second->local_order = 0;
+			pending_added_urls.remove_if([&](const auto &s) { return bottoms.contains(s) && bottoms.at(s).local_file; });
+			return;
+		}
+		auto selected = lbq.item_from_value(url);
+		if(selected != lbq.empty_item) selected.check(false);
+		schedule_local(current);
+		// Start at the selected row. Do not start unrelated URL downloads.
+		bool after = false;
+		for(size_t c = 0; c < lbq.size_categ(); ++c)
+			for(auto item : lbq.at(c))
+			{
+				auto &key = item.value<lbqval_t>().url;
+				if(key == url) { after = true; continue; }
+				if(after && !item.checked() && item.text(3) == "queued" && bottoms.contains(key) &&
+					bottoms.at(key).local_file) schedule_local(bottoms.at(key));
+			}
+		return;
+	}
 	use_ffmpeg_location = !ffmpeg_location_in_conf_file();
 	if(process_queue_item(url)) // if the current url was started (as opposed to stopped)
 		start_next_urls(url);    // also start the next ones if any are startable	
@@ -2579,7 +2847,7 @@ unsigned GUI::start_next_urls(std::wstring current_url)
 						continue;
 					auto status_text {item.text(3)};
 					if(queue_columns::waiting_to_download(status_text) && bottoms.contains(item.value<lbqval_t>().url) &&
-						!bottoms.at(item.value<lbqval_t>().url).started)
+						!bottoms.at(item.value<lbqval_t>().url).local_file && !bottoms.at(item.value<lbqval_t>().url).started)
 					{
 						auto pos {item.pos()};
 						if(pos.cat <= current_pos.cat && pos.item < current_pos.item)
@@ -2699,6 +2967,14 @@ void GUI::sync_widgets_with_preset()
 HRESULT STDMETHODCALLTYPE GUI::DragEnter(IDataObject *pDataObj, DWORD, POINTL, DWORD *effect)
 {
 	if(live_dialog_open) { if(effect) *effect = DROPEFFECT_NONE; return S_OK; }
+	dropping_files = dropping_link = false;
+	FORMATETC files {CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+	if(pDataObj->QueryGetData(&files) == S_OK)
+	{
+		dropping_files = true;
+		if(effect) *effect &= DROPEFFECT_COPY;
+		return S_OK;
+	}
 	FORMATETC fmtetc {CF_TEXT, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
 	STGMEDIUM stgmedium;
 	HRESULT hr {pDataObj->GetData(&fmtetc, &stgmedium)};
@@ -2708,8 +2984,10 @@ HRESULT STDMETHODCALLTYPE GUI::DragEnter(IDataObject *pDataObj, DWORD, POINTL, D
 	if(ptext)
 	{
 		std::string text {ptext};
+		GlobalUnlock(stgmedium.hGlobal);
 		if(text.starts_with("http://") || text.starts_with("https://"))
 		{
+			dropping_link = true;
 			drop_cliptext_temp = util::get_clipboard_text();
 			util::set_clipboard_text(hwnd, nana::to_wstring(text));
 			l_url.events().mouse_enter.emit({}, l_url);
@@ -2724,7 +3002,8 @@ HRESULT STDMETHODCALLTYPE GUI::DragEnter(IDataObject *pDataObj, DWORD, POINTL, D
 
 HRESULT STDMETHODCALLTYPE GUI::DragLeave()
 {
-	if(live_dialog_open) return S_OK;
+	dropping_files = false;
+	if(live_dialog_open || !std::exchange(dropping_link, false)) return S_OK;
 	l_url.events().mouse_leave.emit({}, l_url);
 	util::set_clipboard_text(hwnd, drop_cliptext_temp);
 	return S_OK;
@@ -2734,6 +3013,35 @@ HRESULT STDMETHODCALLTYPE GUI::DragLeave()
 HRESULT STDMETHODCALLTYPE GUI::Drop(IDataObject *pDataObj, DWORD, POINTL, DWORD *effect)
 {
 	if(live_dialog_open) { if(effect) *effect = DROPEFFECT_NONE; return S_OK; }
+	if(std::exchange(dropping_files, false))
+	{
+		FORMATETC files {CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+		STGMEDIUM medium {};
+		if(effect) *effect = DROPEFFECT_NONE;
+		if(FAILED(pDataObj->GetData(&files, &medium))) return S_OK;
+		struct release { STGMEDIUM *p; ~release() { ReleaseStgMedium(p); } } guard {&medium};
+		try
+		{
+			auto drop = reinterpret_cast<HDROP>(medium.hGlobal);
+			auto count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+			std::vector<fs::path> paths;
+			for(UINT i = 0; i < count; ++i)
+			{
+				auto length = DragQueryFileW(drop, i, nullptr, 0);
+				std::wstring name(length + 1, L'\0');
+				if(length && DragQueryFileW(drop, i, name.data(), length + 1) == length)
+				{
+					name.resize(length);
+					paths.emplace_back(name);
+				}
+			}
+			add_local_files(paths);
+			if(effect) *effect = DROPEFFECT_COPY;
+		}
+		catch(const std::exception &) { return E_FAIL; }
+		return S_OK;
+	}
+	if(!std::exchange(dropping_link, false)) { if(effect) *effect = DROPEFFECT_NONE; return S_OK; }
 	auto sel {lbq.selected()};
 	if(sel.empty())
 		qurl.clear();

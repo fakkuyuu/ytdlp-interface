@@ -223,10 +223,13 @@ namespace download_progress
 		void ffmpeg(std::string_view line, double elapsed, std::time_t wall)
 		{
 			waiting_for_finish = external = true;
-			double time = timestamp(field(line, "time="));
+			sample(timestamp(field(line, "time=")), ff_bytes(field(line, "size=")),
+				number(field(line, "speed="), "x"), elapsed, wall);
+		}
+
+		void sample(double time, double bytes, double speed, double elapsed, std::time_t wall)
+		{
 			if(time < 0 && high) return; // missing or negative PTS on a later update
-			double bytes = ff_bytes(field(line, "size="));
-			double speed = number(field(line, "speed="), "x");
 			if(speed <= 0 && elapsed > .25 && time > 0) speed = time / elapsed;
 			double fraction = duration > 0 && time >= 0 ? (std::min)(1., time / duration) : -1;
 			double left = fraction >= 0 && speed > 0 ? (std::max)(0., duration - time) / speed : -1;
@@ -298,6 +301,15 @@ namespace download_progress
 
 	public:
 		explicit tracker(double duration_hint = 0) : fallback(duration_hint) {}
+
+		// Direct FFmpeg output has no yt-dlp hooks. Share the display math
+		// without synthesizing download events or treating a timestamp as success.
+		display local_sample(double total, double time, double bytes, double speed, double elapsed)
+		{
+			duration = total;
+			sample(time, bytes, speed, elapsed, std::time(nullptr));
+			return view;
+		}
 
 		// Called after the worker has waited for yt-dlp and checked nonempty,
 		// distinct after_move files. Multiple ranges have separate receipts.

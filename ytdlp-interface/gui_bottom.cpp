@@ -26,6 +26,12 @@ void GUI::show_btnfmt(bool show)
 
 fs::path GUI::gui_bottom::file_path()
 {
+	if(local_file)
+	{
+		std::error_code ec;
+		if(!printed_path.empty() && fs::is_regular_file(printed_path, ec)) return printed_path;
+		return fs::is_regular_file(url, ec) ? fs::path{url} : fs::path{};
+	}
 	if(!printed_path.empty())
 	{
 		if(printed_path.extension().string() != "NA")
@@ -341,6 +347,8 @@ void GUI::gui_bottom::from_json(nlohmann::json j)
 		pgui->outbox.buffer(url, j.at("output_buffer").get<std::string>());
 	if(j.contains("dlcmd"))
 		pgui->outbox.commands[url] = j.at("dlcmd").get<std::string>();
+	if(local_file && j.contains("encoded_file"))
+		printed_path = fs::u8path(j.at("encoded_file").get<std::string>());
 	if(j.contains("media_title"))
 		media_title = j.at("media_title").get<std::string>();
 	if(j.contains("sub_format"))
@@ -412,6 +420,8 @@ void GUI::gui_bottom::to_json(nlohmann::json &j, bool include_output)
 	}
 	if(!outfile.empty())
 		j["outfile"] = to_utf8(outfile.wstring());
+	if(local_file && !printed_path.empty())
+		j["encoded_file"] = to_utf8(printed_path.wstring());
 	if(!media_title.empty())
 		j["media_title"] = media_title;
 	if(!sub_format.empty())
