@@ -2,6 +2,7 @@
 #include "queue_access.hpp"
 #include "queue_columns.hpp"
 #include "queue_text.hpp"
+#include "download_progress.hpp"
 #include "icons.hpp"
 
 #include <regex>
@@ -667,7 +668,9 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 		}
 		const bool collection = bottom.is_ytplaylist || bottom.is_ytchan || bottom.is_bcplaylist ||
 			bottom.is_scplaylist || bottom.is_gen_playlist || bottom.is_bcchan || bottom.is_yttab;
-		const auto expected_files = collection ? bottom.playlist_selected() : 1;
+		const size_t expected_files = collection ? bottom.playlist_selected() : std::max<size_t>(1, bottom.sections.size());
+		const double duration_hint = positive_value(bottom.vidinfo, "duration");
+		if(!collection) cmd += download_progress::arguments;
 
 		std::wstring cmd2;
 
@@ -745,7 +748,7 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 			queue_save_item(bottom, {item.text(1), item.text(2), "queued", "---",
 				item.text(5), item.text(6), item.text(7), item.text(8)});
 
-		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url, expected_files, collection, on_add,
+		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url, expected_files, collection, duration_hint, on_add,
 			transfer = std::move(transfer)]() mutable
 		{
 			queue_access::worker access;
@@ -946,8 +949,10 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 				prev_val = completed;
 			};
 
+			if(!collection) bottom.prog_amount = 1000;
 			if(url == qurl)
 			{
+				if(!collection) prog.amount(1000);
 				prog.value(0);
 				prog.caption("");
 			}
@@ -967,9 +972,28 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 			bottom.merger_path.clear();
 			bottom.download_path.clear();
 			auto outpath {bottom.outpath};
-			const auto res {util::run_piped_process(cmd, &working, cb_append, cb_progress, &graceful_exit, tempfile.filename().string())};
+			download_progress::tracker progress {duration_hint};
+			auto render = [&](const download_progress::display &update)
+			{
+				if(!working) return;
+				bottom.progval = update.value;
+				bottom.progtext = update.caption;
+				if(url == qurl)
+				{
+					prog.caption(update.caption);
+					prog.value(update.value);
+				}
+				lbq.set_line_text(url, {"", "", update.status, update.eta, "", "", "", ""});
+				if(i_taskbar && bottoms.size() == 2)
+					i_taskbar->SetProgressValue(hwnd, update.value, 1000);
+				prev_val = update.value + 1;
+			};
+			auto observe = [&](std::string_view line) { return !collection && progress.feed(line, render); };
+			const auto res {util::run_piped_process(cmd, &working, cb_append, cb_progress, &graceful_exit,
+				tempfile.filename().string(), observe)};
 			bottom.received_procmsg = false;
 			std::set<fs::path> outputs;
+			double output_bytes = 0;
 			bool paths_valid = true;
 			if(!tempfile.empty())
 			{
@@ -982,9 +1006,10 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 					{
 						auto path = fs::u8path(line);
 						std::error_code ec;
-						if(!fs::is_regular_file(path, ec) || !fs::file_size(path, ec) || ec)
-							paths_valid = false;
-						else outputs.insert(path.lexically_normal());
+						auto bytes = fs::is_regular_file(path, ec) ? fs::file_size(path, ec) : 0;
+						if(!bytes || ec) paths_valid = false;
+						else if(outputs.insert(path.lexically_normal()).second)
+							output_bytes += static_cast<double>(bytes);
 					}
 					catch(const fs::filesystem_error &) { paths_valid = false; }
 				}
@@ -995,8 +1020,9 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 			}
 			if(!outputs.empty())
 				bottom.printed_path = collection ? outputs.begin()->parent_path() : *outputs.begin();
-			const bool verified = working && res != "failed" && paths_valid && expected_files > 0 &&
-				outputs.size() == static_cast<size_t>(expected_files);
+			const bool clean_exit = working && res != "failed" && paths_valid;
+			const bool verified = collection ? clean_exit && expected_files > 0 && outputs.size() == expected_files :
+				progress.verified(clean_exit, outputs.size(), expected_files);
 			if(verified && !queue_store().mark_done(nana::to_utf8(url)))
 				queue_write_failed = true;
 			if(working && res != "failed" && !verified)
@@ -1006,7 +1032,13 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 			{
 				if(bottom.timer_proc.started())
 					bottom.timer_proc.stop();
-				if(!verified)
+				if(!collection)
+				{
+					if(verified)
+						render({1000, "done", " ", "100.0%  |  Done  |  " + download_progress::size_text(output_bytes)});
+					else render({0, "error", " ", "Error  |  See output"});
+				}
+				else if(!verified)
 				{
 					lbq.set_line_text(url, {"", "", "error", "", "", "", "", ""});
 					auto progtext {prog.nana::progress::caption()};
