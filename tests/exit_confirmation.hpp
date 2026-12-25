@@ -47,6 +47,13 @@ inline void test_exit_confirmation()
 		return false;
 	}));
 	assert(calls == 3);
+	// An additional save-failure warning is cancellable even when idle.
+	assert(!confirm.confirm([&] {
+		assert(!confirm.allow({0, 0}, ask));
+		assert(!confirm.confirm([] { return true; }));
+		return false;
+	}));
+	assert(confirm.allow({0, 0}, ask) && calls == 3);
 	answer = true;
 	assert(confirm.allow({1, 1}, ask) && calls == 4);
 	assert(confirm.allow({1, 0}, ask) && calls == 5);

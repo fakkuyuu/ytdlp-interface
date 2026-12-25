@@ -1,13 +1,13 @@
 ﻿#include "gui.hpp"
 #include "queue_access.hpp"
 #include "queue_columns.hpp"
+#include "queue_text.hpp"
 #include "icons.hpp"
 
 #include <regex>
 #include <string_view>
 #include <cmath>
 #include <set>
-#include <codecvt>
 #include <algorithm>
 #include <nana/system/platform.hpp>
 #include <sys/types.h>
@@ -1173,15 +1173,6 @@ bool GUI::restore_cached_item(gui_bottom &bottom, nlohmann::json j, bool complet
 			auto media_title {bottom.media_title};
 			if(conf.cb_display_custom_filenames && !bottom.outfile.empty())
 				media_title = bottom.outfile.filename().string();
-			else if(!is_utf8(media_title))
-			{
-				std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> u16conv;
-				auto u16str {u16conv.from_bytes(media_title)};
-				std::wstring wstr(u16str.size(), L'\0');
-				memcpy(&wstr.front(), &u16str.front(), wstr.size() * 2);
-				std::wstring_convert<std::codecvt_utf8<wchar_t>> u8conv;
-				media_title = u8conv.to_bytes(wstr);
-			}
 			if(media_title.empty())
 				media_title = columns.value("title", std::string {"!!! failed to restore the media title !!!"});
 			auto status {columns.value("status", std::string {"queued"})};
@@ -1200,7 +1191,7 @@ bool GUI::restore_cached_item(gui_bottom &bottom, nlohmann::json j, bool complet
 			auto fsize {columns.value("fsize", std::string {"---"})};
 			if((fsize.empty() || fsize == "---" || fsize == "...") && !bottom.use_strfmt && bottom.playlist_info.empty())
 				fsize = queue_filesize(bottom.vidinfo);
-			qline_t line {website, media_title, status, eta, format, format_note, ext, fsize, queue_columns::channel(bottom.playlist_info.empty() ? bottom.vidinfo : bottom.playlist_info),
+			qline_t line {website, queue_text::display(media_title), status, eta, format, format_note, ext, fsize, queue_columns::channel(bottom.playlist_info.empty() ? bottom.vidinfo : bottom.playlist_info),
 				queue_columns::upload_date(bottom.playlist_info.empty() ? bottom.vidinfo : bottom.playlist_info)};
 			if(target) lbq.set_row_text(*target, std::move(line));
 			else lbq.set_line_text(url, std::move(line), false);
@@ -1246,7 +1237,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 				// Establish the status before auto-start can run, even without cached metadata.
 				const auto it = conf.completed_queue_titles.find(key);
 				const auto &title = it == conf.completed_queue_titles.end() || it->second.empty() ? key : it->second;
-				lbq.set_line_text(url, {"---", title, "done", " ", "---", "---", "---", "---", "---", "---"}, false);
+				lbq.set_line_text(url, {"---", queue_text::display(title), "done", " ", "---", "---", "---", "---", "---", "---"}, false);
 			}
 			if(!restoring && !queue_store().reset(to_utf8(url)))
 				queue_write_failed = true;
@@ -1590,15 +1581,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 							auto media_title {bottom.playlist_info["title"].get<std::string>()};
 							bottom.media_title = media_title;
 
-							if(!is_utf8(media_title))
-							{
-								std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> u16conv;
-								auto u16str {u16conv.from_bytes(media_title)};
-								std::wstring wstr(u16str.size(), L'\0');
-								memcpy(&wstr.front(), &u16str.front(), wstr.size() * 2);
-								std::wstring_convert<std::codecvt_utf8<wchar_t>> u8conv;
-								media_title = u8conv.to_bytes(wstr);
-							}
+							media_title = queue_text::display(media_title);
 
 							if(bottom.is_ytplaylist || bottom.is_gen_playlist)
 							{
@@ -1818,15 +1801,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 									show_btnfmt(true);
 							}
 							bottom.media_title = media_title;
-							if(!is_utf8(media_title))
-							{
-								std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> u16conv;
-								auto u16str {u16conv.from_bytes(media_title)};
-								std::wstring wstr(u16str.size(), L'\0');
-								memcpy(&wstr.front(), &u16str.front(), wstr.size() * 2);
-								std::wstring_convert<std::codecvt_utf8<wchar_t>> u8conv;
-								media_title = u8conv.to_bytes(wstr);
-							}
+							media_title = queue_text::display(media_title);
 
 							if(!g_exiting)
 							{

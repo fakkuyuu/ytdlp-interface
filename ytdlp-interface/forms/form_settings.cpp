@@ -1,4 +1,5 @@
 #include "../gui.hpp"
+#include "../queue_text.hpp"
 #include "../queue_status_cell.hpp"
 #include <commdlg.h>
 #include <regex>
@@ -1341,17 +1342,7 @@ void GUI::fm_settings(std::string requested_start_page)
 					{
 						if(item.text(2).size() == outfile.size())
 						{
-							std::string media_title {bottom.media_title};
-							if(!nana::is_utf8(media_title))
-							{
-								std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> u16conv;
-								auto u16str {u16conv.from_bytes(media_title)};
-								std::wstring wstr(u16str.size(), L'\0');
-								memcpy(&wstr.front(), &u16str.front(), wstr.size() * 2);
-								std::wstring_convert<std::codecvt_utf8<wchar_t>> u8conv;
-								media_title = u8conv.to_bytes(wstr);
-							}
-							item.text(2, media_title);
+							item.text(2, queue_text::display(bottom.media_title));
 						}
 					}
 				}

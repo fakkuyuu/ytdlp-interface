@@ -6,7 +6,7 @@
 
 // Run a disposable copy of the built GUI on the Windows CI runner. All URLs
 // are synthetic, cached and offline. No yt-dlp, browser or real settings.
-inline void test_startup_windows(const std::filesystem::path &root)
+inline void test_startup_windows(const std::filesystem::path &root, bool retain = false)
 {
 	using namespace queue_storage;
 	if(!GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0)) return;
@@ -19,11 +19,13 @@ inline void test_startup_windows(const std::filesystem::path &root)
 	const auto settings = root / "ytdlp-interface.json";
 	const store cache {root / "unfinished_qitems"};
 	auto urls = json::array();
+	const std::string emoji = "Sample\xf0\x9f\x99\x8c";
+	const std::string uncached = "Music \xf0\x9f\x8e\xb6 + \xf0\x9f\x94\xa5";
 	for(int n = 0; n < 130; ++n)
 	{
 		const auto url = "https://localhost/media/" + std::to_string(n);
 		urls.push_back(url);
-		const auto title = "Test " + std::to_string(n);
+		const auto title = retain && n == 42 ? emoji : "Test " + std::to_string(n);
 		assert(cache.save_data(url, {
 			{"columns", {{"website", "localhost"}, {"status", n == 12 ? "skip" : "queued"}, {"title", title}}},
 			{"media_title", title}, {"vidinfo", {{"id", n}, {"description", std::string(131072, 'x')}}}
@@ -34,12 +36,22 @@ inline void test_startup_windows(const std::filesystem::path &root)
 	assert(cache.mark_done(sentinel));
 	auto input = urls;
 	input.push_back(sentinel);
-	const json cfg = {{"ytdlp_path",""}, {"outpath","."}, {"fmt1",""}, {"fmt2",""}, {"ratelim",0},
+	json cfg = {{"ytdlp_path",""}, {"outpath","."}, {"fmt1",""}, {"fmt2",""}, {"ratelim",0},
 		{"ratelim_unit",0}, {"output_template","%(title)s.%(ext)s"}, {"max_concurrent_downloads",1},
 		{"cb_lengthyproc",false}, {"max_proc_dur",1000}, {"common_dl_options",true},
 		{"cb_autostart",false}, {"cb_queue_autostart",false}, {"unfinished_queue_items",input}};
+	if(retain)
+	{
+		// One title comes from a real cached row and one from the saved index.
+		// A successful exit must write the first title into the index as well.
+		assert(cache.mark_done(urls.at(42).get<std::string>()));
+		cfg["cb_keep_done"] = true;
+		cfg["completed_queue_titles"][sentinel] = uncached;
+	}
+	const auto &expected = retain ? input : urls;
 	for(bool early : {true, false})
 	{
+		if(retain && early) continue;
 		if(!early)
 		{
 			// Run the actual watcher with the local fake child. No network.
@@ -86,7 +98,7 @@ inline void test_startup_windows(const std::filesystem::path &root)
 			if(elapsed > slowest) slowest = elapsed;
 			++probes;
 			const auto current = read_json(settings);
-			complete = current.contains("unfinished_queue_items") && current.at("unfinished_queue_items") == urls;
+			complete = current.contains("unfinished_queue_items") && current.at("unfinished_queue_items") == expected;
 			if(early ? probes >= 3 : complete && fs::exists(root / "live-saved.json") &&
 				read_json(root / "live-history.json").dump().find("\"Saved\"") != std::string::npos) break;
 		}
@@ -122,7 +134,7 @@ inline void test_startup_windows(const std::filesystem::path &root)
 			assert(dialog.hwnd && PostMessageW(dialog.hwnd, WM_CLOSE, 0, 0));
 			for(unsigned n = 0; n < 150 && IsWindow(dialog.hwnd); ++n) Sleep(50);
 			assert(!IsWindow(dialog.hwnd) && IsWindow(window.hwnd));
-			std::cout << "Recording history: one saved row, actual path, F8 dialog, unchanged 130-row queue OK" << std::endl;
+			std::cout << "Recording history: one saved row, actual path, F8 dialog, unchanged queue OK" << std::endl;
 			std::cout << "Live watch: clean probe, custom arguments, skip sleep, from-start fallback and saved ID OK" << std::endl;
 		}
 		assert(PostMessageW(window.hwnd, WM_CLOSE, 0, 0));
@@ -130,8 +142,15 @@ inline void test_startup_windows(const std::filesystem::path &root)
 		DWORD exit_code = 0;
 		assert(GetExitCodeProcess(pi.hProcess, &exit_code) && exit_code == 0);
 		CloseHandle(pi.hProcess);
-		auto saved = read_json(settings).at("unfinished_queue_items");
-		assert(saved == urls || (early && saved == input));
+		const auto saved = read_json(settings);
+		assert(saved.at("unfinished_queue_items") == expected || (early && saved.at("unfinished_queue_items") == input));
+		if(retain)
+		{
+			const auto &titles = saved.at("completed_queue_titles");
+			assert(saved.at("cb_keep_done") == true && titles.size() == 2);
+			assert(titles.at(urls.at(42).get<std::string>()) == emoji && titles.at(sentinel) == uncached);
+			std::cout << "Windows GUI: 131 rows retained with cached and uncached emoji completion titles" << std::endl;
+		}
 		assert(cache.read_data(urls.at(12).get<std::string>()).at("columns").at("status") == "skip");
 		assert(cache.read_data(urls.at(129).get<std::string>()).at("vidinfo").at("id") == 129);
 	}

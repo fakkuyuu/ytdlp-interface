@@ -13,6 +13,7 @@ int main(int argc, char **argv)
 	test_startup(root / "startup");
 #ifdef _WIN32
 	test_startup_windows(root / "windows");
+	test_startup_windows(root / "retained", true);
 #endif
 	const auto settings = root / "settings.json";
 	const json config = {{"unfinished_queue_items", {"url"}}};

@@ -316,6 +316,22 @@ int main(int argc, char **argv)
 	assert(history_preview::decode("Let the lens cook \xf0\x9f\x93\xb8\xf0\x9f\x94\xa5 日本語") == emoji_title);
 	assert(history_preview::decode("a\xed\xa0\xbdZ").back() == L'Z');
 	assert(nana::to_wstring(history_preview::tooltip(emoji_title)) == emoji_title);
+	// Six ASCII bytes put the first invalid surrogate byte at offset 7.
+	const std::string old_cell = "Sample\xed\xa0\xbd\xed\xb9\x8c";
+	const std::string valid = "Sample\xf0\x9f\x99\x8c";
+	bool reproduced = false;
+	try { (void)nlohmann::json(old_cell).dump(); }
+	catch(const nlohmann::json::type_error &error) { reproduced = error.id == 316; }
+	assert(reproduced && queue_text::storage(old_cell) == valid);
+	assert(queue_text::display(valid) == old_cell && queue_text::display(old_cell) == old_cell);
+	for(const std::string s : {valid, valid + " 日本語 " + valid, std::string("Test"), std::string{}})
+	{
+		auto label = queue_text::storage(queue_text::display(s));
+		assert(label == s && nlohmann::json::parse(nlohmann::json(label).dump()) == s);
+	}
+	assert(queue_text::storage("A\xa0Z").ends_with("Z"));
+	assert(queue_text::storage(legacy_title) == "Let the lens cook \xf0\x9f\x93\xb8\xf0\x9f\x94\xa5 日本語");
+	std::cout << "Queue text: reproduced JSON 316 and preserved emoji across display and storage" << std::endl;
 	nana::label preview{form};
 	auto measure = [](const std::wstring &s) { return s.size(); };
 	auto summary = history_preview::caption(L"Restore: ", emoji_title, L" + 8 more", 100, measure);

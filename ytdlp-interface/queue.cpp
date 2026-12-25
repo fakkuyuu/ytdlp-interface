@@ -2,6 +2,7 @@
 #include "queue_access.hpp"
 #include "queue_columns.hpp"
 #include "queue_channel.hpp"
+#include "queue_text.hpp"
 #include "queue_drag.hpp"
 #include "history_preview.hpp"
 #include <codecvt>
@@ -1480,7 +1481,7 @@ void GUI::append_startup_row(queue_storage::startup_reader::row row)
 		startup_category = 0;
 		if(!name.empty())
 		{
-			auto category = lbq.append(name);
+			auto category = lbq.append(queue_text::display(name));
 			category.inline_factory(1, nana::pat::make_factory<inline_widget>());
 			startup_category = category.position();
 		}
@@ -1501,7 +1502,7 @@ void GUI::append_startup_row(queue_storage::startup_reader::row row)
 	{
 		const auto it = conf.completed_queue_titles.find(row.url);
 		lbq.set_row_text(item, {"---", it == conf.completed_queue_titles.end() || it->second.empty() ?
-			row.url : it->second, "", " ", "---", "---", "---", "---", "---", "---"});
+			row.url : queue_text::display(it->second), "", " ", "---", "---", "---", "---", "---", "---"});
 	}
 	const bool restored = row.data.is_object() && restore_cached_item(bottom, std::move(row.data), row.completed, &item);
 	if(restored || row.completed)
@@ -1631,14 +1632,14 @@ bool GUI::queue_save()
 			if(queue_storage::save_row(status, conf.cb_keep_done))
 			{
 				auto url = nana::to_utf8(item.value<lbqval_t>().url);
-				if(status == "done") conf.completed_queue_titles[url] = item.text(2);
+				if(status == "done") conf.completed_queue_titles[url] = queue_text::storage(item.text(2));
 				auto date = item.text(11);
 				if(!date.empty() && date != "---") conf.queue_added_dates[url] = date;
 				urls.push_back(std::move(url));
 			}
 		}
 		if(!urls.empty())
-			conf.unfinished_queue_items.emplace_back(icat.text(), std::move(urls));
+			conf.unfinished_queue_items.emplace_back(queue_text::storage(icat.text()), std::move(urls));
 	}
 	if(fn_write_conf())
 		return true;

@@ -44,14 +44,20 @@ namespace exit_confirmation
 		bool showing = false;
 	public:
 		template<class Ask>
-		bool allow(activity current, Ask ask)
+		bool confirm(Ask ask)
 		{
 			if(showing) return false;
-			if(!current.busy()) return true;
 			showing = true;
-			const bool yes = ask(current.question());
+			const bool yes = ask();
 			showing = false;
 			return yes;
+		}
+
+		template<class Ask>
+		bool allow(activity current, Ask ask)
+		{
+			if(!current.busy()) return !showing;
+			return confirm([&] { return ask(current.question()); });
 		}
 	};
 }

@@ -333,6 +333,19 @@ void GUI::make_form()
 			arg.cancel = true;
 			return;
 		}
+		// If an earlier save failed, retry the index while the queue and its
+		// workers are still usable. A cancelled exit must not stop transfers.
+		if(queue_loaded && queue_write_failed && !queue_save() && !exit_prompt.confirm([this]
+		{
+			return MessageBoxW(hwnd,
+				L"The queue still could not be saved. Recent changes may be lost.\n\n"
+				L"Exit anyway? Choose No to keep the queue open and copy the URLs.",
+				L"Queue recovery", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+		}))
+		{
+			arg.cancel = true;
+			return;
+		}
 		g_exiting = true;
 		if(live) { live->shutdown(); live_save_log(); }
 		t_load_qitem_data.stop();
