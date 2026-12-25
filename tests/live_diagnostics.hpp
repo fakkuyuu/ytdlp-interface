@@ -62,7 +62,15 @@ inline void test_recording_diagnostics()
 	tick(61);
 	assert(row.no_tab && !row.error && row.check_detail.starts_with("No streams tab"));
 	assert(row.detail == saved && m.log.items[0].report() == report);
+	assert(calls.back().direct_live && m.scanning(url, true));
+	result not_live;
+	not_live.error = "ERROR: [youtube:tab] @example: The channel is not currently live";
+	reply.set_value(not_live);
+	tick(62);
+	assert(!row.error && row.no_tab && row.check_detail.find("/live: not live") != std::string::npos);
+	assert(row.detail == saved && m.log.items[0].report() == report);
 	tick(120);
+	assert(!calls.back().direct_live);
 	result offline;
 	offline.error = "ERROR: Check timed out";
 	reply.set_value(offline);
@@ -71,7 +79,7 @@ inline void test_recording_diagnostics()
 	tick(180);
 	reply.set_value(page);
 	tick(181);
-	assert(calls.size() == 5 && !m.recordings() && !row.error && !row.no_tab && row.check_detail.empty());
+	assert(calls.size() == 6 && !m.recordings() && !row.error && !row.no_tab && row.check_detail.empty());
 	assert(row.detail == saved);
 	m.log.items.front().archive = {{}, "removed", "2026-01-02 09:15"};
 	recording_history restored;

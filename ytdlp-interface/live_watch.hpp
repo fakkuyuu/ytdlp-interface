@@ -180,6 +180,7 @@ namespace live_watch
 		// metadata job, but it targets one exact video and never records.
 		std::string archive_id;
 		std::string first_report;
+		bool direct_live = false; // Second probe of the same channel, never a recording.
 		bool archive() const { return !archive_id.empty(); }
 		bool scan() const { return video.id.empty(); }
 		std::vector<std::string> args(const tools &bin, const settings &cfg) const
@@ -187,6 +188,7 @@ namespace live_watch
 			std::vector<std::string> a {bin.exe, "--ignore-config",
 				"--socket-timeout", "12", "--extractor-retries", "1"};
 			if(scan()) a.push_back("--no-warnings");
+			if(direct_live && (!scan() || archive())) throw std::invalid_argument("Invalid live probe");
 			if(archive() && (!scan() || !valid_id(archive_id))) throw std::invalid_argument("Archive video ID");
 			auto extra = scan() ? std::vector<std::string>{} : (profile ? *profile : cfg.custom).options();
 			auto specified = [&](std::string_view key) {
@@ -206,6 +208,16 @@ namespace live_watch
 				if(bin.quickjs) a.insert(a.end(), {"--js-runtimes", "quickjs"});
 				a.insert(a.end(), {"--encoding", "utf-8", "--no-playlist", "--simulate", "--skip-download",
 					"--print", "LW_ARCHIVE:%(id)s|%(live_status)s|%(availability)s", "--", video_url(archive_id)});
+				return a;
+			}
+			if(direct_live)
+			{
+				// /live may redirect to a watch URL. Resolve the video and request
+				// only the fields needed by parse_entry, never the full manifest.
+				if(bin.quickjs) a.insert(a.end(), {"--js-runtimes", "quickjs"});
+				a.insert(a.end(), {"--encoding", "utf-8", "--no-playlist", "--playlist-end", "1",
+					"--no-wait-for-video", "--simulate", "--skip-download", "--ignore-no-formats-error",
+					"--print", "%(.{id,title,channel,uploader,live_status,is_live})j", "--", url + "/live"});
 				return a;
 			}
 			if(scan())
@@ -397,9 +409,11 @@ namespace live_watch
 				return !j.req.scan() && (url.empty() || url == j.req.url);
 			});
 		}
-		bool scanning(const std::string &url) const
+		bool scanning(const std::string &url, bool direct_only = false) const
 		{
-			return std::any_of(jobs.begin(), jobs.end(), [&](auto &j){ return j.req.scan() && j.req.url == url; });
+			return std::any_of(jobs.begin(), jobs.end(), [&](const auto &j){
+				return j.req.scan() && j.req.url == url && (!direct_only || j.req.direct_live);
+			});
 		}
 		std::string video_link(const std::string &url) const
 		{
@@ -482,16 +496,44 @@ namespace live_watch
 				{
 					row.checked = stamp;
 					if(!out.channel_name.empty()) row.name = out.channel_name;
-					// A new /streams poll must never overwrite the last recording.
-					row.no_tab = !out.ok && missing_streams_tab(out.error);
-					row.error = !out.ok && !row.no_tab;
-					if(!out.ok)
+					// Replace the completed /streams job in its existing scan slot.
+					// Keep the same URL key, cancellation rules and next poll deadline.
+					row.no_tab = r.direct_live || (!out.ok && missing_streams_tab(out.error));
+					row.error = false;
+					if(!r.direct_live && row.no_tab)
 					{
-						row.check_detail = row.no_tab ? "No streams tab. Will check again." :
-							"Check failed: " + out.error;
+						row.check_detail = "No streams tab. Checking /live...";
+						request probe {r.url};
+						probe.direct_live = true;
+						start(std::move(probe), launch);
 						continue;
 					}
-					row.check_detail = out.entries ? "" : "No streams listed";
+					if(r.direct_live)
+					{
+						// Never start a tight retry loop after a slow two-step poll.
+						if(row.due <= now) row.due = now + seconds(cfg.interval);
+						if(!out.ok && out.error.find("The channel is not currently live") != std::string::npos)
+						{
+							row.check_detail = "No streams tab. /live: not live.";
+							continue;
+						}
+						if(!out.ok || !out.entries)
+						{
+							row.error = true;
+							row.check_detail = "Check failed: /live: " +
+								(out.ok ? std::string("No video information returned") : out.error);
+							continue;
+						}
+						row.check_detail = out.live.empty() ? "No streams tab. /live: not live." :
+							"No streams tab. Live stream found via /live.";
+					}
+					else
+					{
+						row.error = !out.ok;
+						row.check_detail = row.error ? "Check failed: " + out.error :
+							out.entries ? "" : "No streams listed";
+						if(row.error) continue;
+					}
 					for(auto &v : out.live)
 					{
 						if(seen(v.id)) continue;

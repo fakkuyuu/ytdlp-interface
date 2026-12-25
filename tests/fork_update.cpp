@@ -8,6 +8,7 @@
 #include <iostream>
 #include "live_diagnostics.hpp"
 #include "exit_confirmation.hpp"
+#include "live_fallback.hpp"
 int main(int argc, char **argv)
 {
 	// On Windows the same test executable acts as a deterministic yt-dlp child.
@@ -22,6 +23,20 @@ int main(int argc, char **argv)
 		auto has = [&](std::string_view s) {
 			return std::find(received.begin(), received.end(), s) != received.end();
 		};
+		if(received.back() == "https://www.youtube.com/@probe29/streams")
+		{
+			if(!has("--flat-playlist")) return 16;
+			std::cerr << "ERROR: [youtube:tab] @probe29: This channel does not have a streams tab" << std::endl;
+			return 1;
+		}
+		if(received.back() == "https://www.youtube.com/@probe29/live")
+		{
+			if(!has("--simulate") || !has("--skip-download") || !has("--no-playlist") ||
+				!has("%(.{id,title,channel,uploader,live_status,is_live})j") || has("--flat-playlist") ||
+				has("--write-thumbnail") || has("--live-from-start") || !has("firefox")) return 17;
+			std::cout << R"({"id":"t0000000029","title":"Live","live_status":"is_live"})" << std::endl;
+			return 0;
+		}
 		if(received.back() == "https://www.youtube.com/watch?v=zzzzzzzzz27")
 		{
 			if(has("--no-warnings") || !has("--live-from-start")) return 15;
@@ -75,6 +90,7 @@ LW_FILE:"D:\\Custom path\\test.mkv"
 		}
 		return 2;
 	}
+	test_live_fallback();
 	test_exit_confirmation();
 	test_recording_diagnostics();
 	test_live_archive();

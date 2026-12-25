@@ -64,7 +64,7 @@ void GUI::live_tick()
 			bin.browser = nana::to_utf8(com_cookies_options[conf.com_cookies]) + conf.cookie_options;
 		else if(conf.cb_cookies) bin.cookies = nana::to_utf8(conf.cookies_path.wstring());
 		std::error_code ec;
-		bin.quickjs = (!req.scan() || req.archive()) && fs::exists(conf.ytdlp_path.parent_path() / "qjs.exe", ec);
+		bin.quickjs = (!req.scan() || req.archive() || req.direct_live) && fs::exists(conf.ytdlp_path.parent_path() / "qjs.exe", ec);
 		auto args = req.args(bin, watch.cfg);
 		return std::async(std::launch::async, [req, args = std::move(args), state] {
 			return live_watch::run(req, args, state);
@@ -409,7 +409,8 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 			auto &s = watch.rows[c.url];
 			auto rec = watch.activity(c.url);
 			std::string mode = !rec.empty() ? (rec.starts_with("REC") ? "Recording" : rec.starts_with("Stopping") ? "Stopping" : "Starting") :
-				!c.enabled ? "Paused" : watch.scanning(c.url) ? "Checking..." : s.no_tab ? "No tab" : s.error ? "Check failed" : "Watching";
+				!c.enabled ? "Paused" : watch.scanning(c.url, true) ? "Checking /live" : watch.scanning(c.url) ? "Checking..." :
+				s.error ? "Check failed" : s.no_tab ? "Watching /live" : "Watching";
 			auto info = rec.empty() ? s.detail : rec;
 			if(info.empty() && i == pos)
 				if(auto r = watch.log.latest(c.url))
