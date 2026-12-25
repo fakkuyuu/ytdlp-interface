@@ -193,7 +193,7 @@ namespace download_progress
 				return;
 			}
 			// Neither a final muxer timestamp nor 100% of one stream is success.
-			high = std::max(high, static_cast<unsigned>(std::min(999., fraction * 1000)));
+			high = (std::max)(high, static_cast<unsigned>((std::min)(999., fraction * 1000)));
 			view.value = high;
 			view.status = decimal(high / 10., 1) + "%";
 			view.caption = view.status + "  |  " + rate;
@@ -228,8 +228,8 @@ namespace download_progress
 			double bytes = ff_bytes(field(line, "size="));
 			double speed = number(field(line, "speed="), "x");
 			if(speed <= 0 && elapsed > .25 && time > 0) speed = time / elapsed;
-			double fraction = duration > 0 && time >= 0 ? std::min(1., time / duration) : -1;
-			double left = fraction >= 0 && speed > 0 ? std::max(0., duration - time) / speed : -1;
+			double fraction = duration > 0 && time >= 0 ? (std::min)(1., time / duration) : -1;
+			double left = fraction >= 0 && speed > 0 ? (std::max)(0., duration - time) / speed : -1;
 			double estimate = fraction > 0 && bytes > 0 ? bytes / fraction : 0;
 			// An external downloader can handle a combined A/V stream in one
 			// process, or process separate .f<ID>. destinations in sequence.
@@ -237,7 +237,7 @@ namespace download_progress
 			{
 				double prior = saved();
 				if(bytes >= 0) bytes += prior;
-				if(fraction >= 0) fraction = (selected + fraction) / parts.size();
+				if(fraction >= 0) fraction = (static_cast<double>(selected) + fraction) / static_cast<double>(parts.size());
 				if(selected + 1 < parts.size()) { estimate = 0; left = -1; }
 				else if(estimate > 0) estimate += prior;
 			}
@@ -286,7 +286,7 @@ namespace download_progress
 			for(const auto &p : parts)
 			{
 				if(!p.total) { sum = 0; break; }
-				sum += std::max(p.total, p.bytes);
+				sum += (std::max)(p.total, p.bytes);
 			}
 			double bytes = saved(), rate = get(data, "speed");
 			double fraction = !live && sum > 0 ? bytes / sum : -1;
