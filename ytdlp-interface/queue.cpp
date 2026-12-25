@@ -484,6 +484,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 				{
 					m.append("Stop all", [&](menu::item_proxy)
 					{
+						cancel_pending_local();
 						thr_menu_start_stop = std::thread([&]
 						{
 							menu_working = true;

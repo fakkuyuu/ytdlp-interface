@@ -2578,7 +2578,7 @@ void GUI::describe_local(gui_bottom &bot)
 	auto ext = local_encode::utf8(source.extension());
 	if(!ext.empty()) ext.erase(0, 1);
 	bot.media_title = local_encode::utf8(source.filename());
-	bot.vidinfo = {{"title",bot.media_title},{"ext",ext},{"local_file",true}};
+	bot.vidinfo = {{"title",bot.media_title},{"ext",ext},{"local_file",true},{"channel","Local file"}};
 	if(!ec) bot.vidinfo["filesize"] = bytes;
 	bot.working_info = false;
 	bot.queue_info_ready = true;
@@ -2586,6 +2586,13 @@ void GUI::describe_local(gui_bottom &bot)
 		ec ? "---" : download_progress::size_text(static_cast<double>(bytes)), "Local file", "---"};
 	lbq.set_line_text(bot.url, cols, false);
 	if(qurl == bot.url) show_btnfmt(false);
+}
+
+
+void GUI::cancel_pending_local()
+{
+	for(auto &entry : bottoms) entry.second->local_order = 0;
+	pending_added_urls.remove_if([&](const auto &s) { return bottoms.contains(s) && bottoms.at(s).local_file; });
 }
 
 
@@ -2602,7 +2609,8 @@ void GUI::begin_local(gui_bottom &bot)
 	const auto key = bot.url;
 	const auto folder = bot.outpath;
 	const auto options = bot.cbargs ? bot.argset : std::string{};
-	const auto ffmpeg = conf.ffmpeg_path / L"ffmpeg.exe";
+	auto ffmpeg = conf.ffmpeg_path / L"ffmpeg.exe";
+	if(!conf.ffmpeg_path.empty() && ffmpeg.is_relative()) ffmpeg = appdir / ffmpeg;
 	auto state = std::make_shared<local_encode::state>();
 	bot.encoding = state;
 	bot.local_order = 0;
@@ -2615,7 +2623,8 @@ void GUI::begin_local(gui_bottom &bot)
 	if(!queue_store().clear_done(nana::to_utf8(key))) queue_write_failed = true;
 	restored_completed.erase(key);
 	lbq.set_line_text(key, {"", "", "started", " ", "", "", "", ""});
-	outbox.clear(key);
+	if(outbox.current() == key) outbox.clear();
+	else outbox.clear(key);
 	if(key == qurl)
 	{
 		btndl.caption("Stop encode");
@@ -2638,6 +2647,7 @@ void GUI::begin_local(gui_bottom &bot)
 				auto cmd = live_watch::command_line(args);
 				state->append("[GUI] Local encode: " + local_encode::utf8(input) + "\n");
 				state->append(nana::to_utf8(cmd) + "\n");
+				if(!bot.working) { state->finished = true; return; }
 				local_encode::meter meter;
 				auto observe = [&](std::string_view line) {
 					if(!meter.feed(line, [&](const auto &d) { state->show(d); })) state->append(line);
@@ -2795,8 +2805,7 @@ void GUI::on_btn_dl(std::wstring url)
 		if(current.started)
 		{
 			current.working = false;
-			for(auto &entry : bottoms) entry.second->local_order = 0;
-			pending_added_urls.remove_if([&](const auto &s) { return bottoms.contains(s) && bottoms.at(s).local_file; });
+			cancel_pending_local();
 			return;
 		}
 		auto selected = lbq.item_from_value(url);

@@ -233,7 +233,8 @@ namespace download_progress
 			if(speed <= 0 && elapsed > .25 && time > 0) speed = time / elapsed;
 			double fraction = duration > 0 && time >= 0 ? (std::min)(1., time / duration) : -1;
 			double left = fraction >= 0 && speed > 0 ? (std::max)(0., duration - time) / speed : -1;
-			double estimate = fraction > 0 && bytes > 0 ? bytes / fraction : 0;
+			// MP4 can report just a 44-byte header until the first flush.
+			double estimate = fraction > 0 && bytes >= 1024 ? bytes / fraction : 0;
 			// An external downloader can handle a combined A/V stream in one
 			// process, or process separate .f<ID>. destinations in sequence.
 			if(selected < parts.size() && parts.size() > 1)

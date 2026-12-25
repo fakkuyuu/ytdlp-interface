@@ -156,3 +156,62 @@ inline void test_startup_windows(const std::filesystem::path &root, bool retain 
 	}
 }
 #endif
+
+#ifdef _WIN32
+inline void test_local_windows(const std::filesystem::path &root, const std::filesystem::path &built)
+{
+	using namespace queue_storage;
+	if(!GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0)) return;
+	fs::create_directories(root);
+	const auto app = fs::absolute(root / "local-smoke.exe");
+	fs::copy_file(built, app, fs::copy_options::overwrite_existing);
+	fs::copy_file("fork-update-test.exe", root / "ffmpeg.exe", fs::copy_options::overwrite_existing);
+	const auto one = fs::absolute(root / "first clip.ts"), two = fs::absolute(root / "second.mkv");
+	std::ofstream(one) << "first";
+	std::ofstream(two) << "second";
+	std::ofstream(root / "first clip.encoded.mp4") << "existing";
+	const auto settings = root / "ytdlp-interface.json";
+	json cfg = {{"ytdlp_path",""}, {"outpath",fs::absolute(root).string()}, {"fmt1",""}, {"fmt2",""}, {"ratelim",0},
+		{"ratelim_unit",0}, {"output_template","%(title)s.%(ext)s"}, {"max_concurrent_downloads",4},
+		{"cb_lengthyproc",false}, {"max_proc_dur",1000}, {"common_dl_options",true},
+		{"cb_autostart",false}, {"cb_queue_autostart",true}, {"cb_keep_done",true},
+		{"unfinished_queue_items",json::array({one.string(), two.string()})}};
+	assert(write_json(settings, cfg));
+	STARTUPINFOW si {};
+	si.cb = sizeof(si);
+	PROCESS_INFORMATION pi {};
+	assert(CreateProcessW(app.c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr, app.parent_path().c_str(), &si, &pi));
+	CloseHandle(pi.hThread);
+	struct window_info { DWORD pid; HWND hwnd; } window {pi.dwProcessId, nullptr};
+	for(int n=0; n<300; ++n)
+	{
+		Sleep(100);
+		if(!window.hwnd) EnumWindows([](HWND w, LPARAM param) -> BOOL {
+			auto &info = *reinterpret_cast<window_info *>(param);
+			DWORD pid = 0;
+			GetWindowThreadProcessId(w,&pid);
+			if(pid != info.pid) return TRUE;
+			wchar_t name[256] {};
+			GetWindowTextW(w,name,256);
+			if(!std::wstring_view(name).starts_with(L"ytdlp-interface v")) return TRUE;
+			info.hwnd = w;
+			return FALSE;
+		}, reinterpret_cast<LPARAM>(&window));
+		if(window.hwnd && fs::exists(root / "second.encoded.mp4") &&
+			fs::exists(root / "first clip.encoded (2).mp4")) break;
+	}
+	for(const auto &f : fs::directory_iterator(root))
+		std::cout << "Local GUI fixture: " << f.path().filename().string() << std::endl;
+	assert(window.hwnd && PostMessageW(window.hwnd, WM_CLOSE, 0, 0));
+	assert(WaitForSingleObject(pi.hProcess, 15000) == WAIT_OBJECT_0);
+	DWORD code = 0;
+	assert(GetExitCodeProcess(pi.hProcess,&code) && code == 0);
+	CloseHandle(pi.hProcess);
+	assert(fs::file_size(one) == 5 && fs::file_size(two) == 6);
+	assert(fs::file_size(root / "first clip.encoded.mp4") == 8);
+	assert(fs::file_size(root / "first clip.encoded (2).mp4") == 7 && fs::file_size(root / "second.encoded.mp4") == 7);
+	assert(!fs::exists(root / "encoding.busy") && !fs::exists(root / ".ytdlp-encode-0"));
+	assert(read_json(settings).at("completed_queue_titles").size() == 2);
+	std::cout << "Windows GUI: two local encodes, serial queue, collision and retention OK" << std::endl;
+}
+#endif

@@ -338,6 +338,7 @@ private:
 	void local_tick();
 	void begin_local(gui_bottom &bottom);
 	void schedule_local(gui_bottom &bottom);
+	void cancel_pending_local();
 	widgets::Button undo_button {queue_panel, "", true}, redo_button {queue_panel, "", true};
 	widgets::Label undo_preview {queue_panel, ""}, redo_preview {queue_panel, ""};
 	bool history_dirty {true};

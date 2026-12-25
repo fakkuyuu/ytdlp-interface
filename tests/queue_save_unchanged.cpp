@@ -14,6 +14,7 @@ int main(int argc, char **argv)
 #ifdef _WIN32
 	test_startup_windows(root / "windows");
 	test_startup_windows(root / "retained", true);
+	test_local_windows(root / "local", root / "windows" / "queue-smoke.exe");
 #endif
 	const auto settings = root / "settings.json";
 	const json config = {{"unfinished_queue_items", {"url"}}};

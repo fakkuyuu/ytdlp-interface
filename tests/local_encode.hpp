@@ -59,6 +59,10 @@ inline void test_local_encode()
 	auto feed = [&](std::string s) { progress.feed(s, [&](const auto &d) { view = d; }); };
 	feed("  Duration: 01:00:00.00, start: 15.2200, bitrate: 4500 kb/s\r\n");
 	feed("frame=3000");
+	feed("total_size=44");
+	feed("out_time=00:00:05.000000");
+	feed("progress=continue");
+	assert(view.caption.find("44 B / --") != std::string::npos);
 	feed("total_size=104857600");
 	feed("out_time=00:15:00.000000");
 	feed("speed=2.50x");

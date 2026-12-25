@@ -11,8 +11,14 @@
 #include "live_fallback.hpp"
 #include "download_progress.hpp"
 #include "local_encode.hpp"
+#include "local_encoder_fixture.hpp"
 int main(int argc, char **argv)
 {
+#ifdef _WIN32
+	if(argc > 1 && std::string_view(argv[1]) == "-version") return 0;
+	if(argc > 1 && std::string_view(argv[1]) == "-hide_banner")
+		return local_encoder_fixture(argc, argv);
+#endif
 	// On Windows the same test executable acts as a deterministic yt-dlp child.
 	if(argc > 1 && std::string_view(argv[1]) == "--version")
 	{
