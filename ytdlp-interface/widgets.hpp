@@ -228,13 +228,13 @@ namespace widgets
 
 		const item_proxy empty_item {listbox::at(0).end()};
 
-		Listbox(nana::window parent, bool *exiting = nullptr, bool hicontrast = false) : listbox {parent}, no_thread_safe_ops {exiting}, hicontrast {hicontrast}
+		Listbox(nana::window parent, bool *exiting = nullptr, bool hicontrast = false, bool theme_on_expose = true) : listbox {parent}, no_thread_safe_ops {exiting}, hicontrast {hicontrast}
 		{
 			main_thread_id = std::this_thread::get_id();
 			hwnd_parent = reinterpret_cast<HWND>(reinterpret_cast<nana::form*>(nana::api::get_widget(parent))->native_handle());
 			refresh_theme();
 			typeface(nana::paint::font_info {"Segoe UI", 9});
-			events().expose([this] { refresh_theme(); });
+			if(theme_on_expose) events().expose([this] { refresh_theme(); });
 			dw.draw([](nana::paint::graphics &g) { g.rectangle(false, theme::border); });
 		}
 
@@ -360,7 +360,7 @@ namespace widgets
 			}
 		}
 
-		void create(nana::window parent, bool visible = true);
+		void create(nana::window parent, bool visible = true, bool theme_on_expose = true);
 		void refresh_theme();
 		void highlight(bool enable);
 		bool highlight() { return highlighted; }

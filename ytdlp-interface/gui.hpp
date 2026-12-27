@@ -18,6 +18,7 @@
 #include "queue_startup.hpp"
 #include "fork_update.hpp"
 #include "exit_confirmation.hpp"
+#include "output_view.hpp"
 
 #undef min
 #undef max
@@ -191,7 +192,15 @@ private:
 		std::thread::id main_thread_id;
 		bool working {false};
 		GUI *pgui {nullptr};
-		nana::timer t_selcopy_flash, t_cmdcopy_flash;
+		nana::timer t_selcopy_flash, t_cmdcopy_flash, t_render;
+		output_view::cache view;
+		std::wstring rendered_url;
+		std::unordered_set<std::string> keywords;
+		bool opened = false, full = false;
+		void schedule(const std::wstring &url);
+		void render();
+		void decorate();
+		void register_keywords(std::string_view text);
 
 	public:
 
@@ -215,14 +224,16 @@ private:
 
 		void create(GUI *parent, bool visible = true);
 		void show(std::wstring url);
+		void hide_output();
+		void update_theme();
 		void erase(std::wstring url);
 		void append(std::wstring url, std::string text);
 		void caption(std::string text, std::wstring url = L"");
 		auto caption() const { return textbox::caption(); }
 		const auto &current_buffer() { return buffers[current_]; }
 		const auto &buffer(std::wstring url) { return buffers[url]; }
-		void buffer(std::wstring url, std::string buf) { buffers[url] = buf; }
-		void current(std::wstring url) { current_ = url; }
+		void buffer(std::wstring url, std::string buf) { caption(std::move(buf), std::move(url)); }
+		void current(std::wstring url) { if(opened && url != current_) show(std::move(url)); else current_ = std::move(url); }
 		auto current() { return current_; }
 		void clear(std::wstring url = L"");
 
@@ -243,7 +254,7 @@ private:
 	widgets::Overlay overlay {*this, &outbox};
 	nana::panel<false> queue_panel {*this};
 	nana::place plc_queue {queue_panel};
-	widgets::Listbox lbq {queue_panel, &g_exiting};
+	widgets::Listbox lbq {queue_panel, &g_exiting, false, false};
 	widgets::Button btn_qact {queue_panel, "Queue actions", true}, btn_settings {queue_panel, "Settings", true};
 	std::wstring qurl;
 	widgets::path_label l_url {queue_panel, &qurl};
@@ -271,7 +282,6 @@ private:
 	widgets::cbox cbkeyframes {gpopt, "Force keyframes at cuts"}, cbmp3 {gpopt, "Convert audio to MP3"}, 
 		cbsubs {gpopt, "Embed subtitles"}, cbthumb {gpopt, "Embed thumbnail"}, 
 		cbtime {gpopt, "File modification time = time of writing"}, cbargs {gpopt, "Custom arguments:"};
-	widgets::Separator separator {*this};
 	widgets::Expcol expcol {*this};
 
 	void show_btncopy(bool show);
@@ -383,7 +393,7 @@ private:
 	void make_updater_page(themed_form &parent);
 	const std::string fork_title {"ytdlp-interface " + ver_tag + " (fakkuyuu fork r" + std::to_string(fork_update::revision) + ")"};
 	bool is_tag_a_new_version(const std::string &tag_name) { return fork_update::revision_of(tag_name) > fork_update::revision; }
-	void show_queue(bool freeze_redraw = true);
+	void show_queue();
 	void show_output();
 	void add_url(std::wstring url, bool refresh = false, bool saveq = true, const size_t cat = 0, bool restoring = false, nlohmann::json *batch = nullptr, std::optional<bool> cached = {}, bool completed = false);
 	void taskbar_overall_progress();

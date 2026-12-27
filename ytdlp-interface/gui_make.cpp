@@ -18,22 +18,11 @@ void GUI::make_form()
 	using namespace nana;
 	queue_make_listbox();
 
-	div(R"(vert margin=20 <Top> <weight=20>
-			<Bottom weight=325 vert
-				<prog weight=30> 
-				<separator weight=3>
-				<weight=20 <> <l_preset weight=200> <weight=10> <expcol weight=20>>
-				<gpopt weight=220> <gpopt_spacer weight=20>
-				<weight=35 <> <btn_ytfmtlist weight=190> <ytfmt_spacer weight=20> <btncopy weight=328> <btncopy_spacer weight=20> 
-					<btnq weight=180> <weight=20> <btndl weight=200> <>>
-			>
-		)");
+	div(output_view::layout);
 	(*this)["Top"].fasten(queue_panel).fasten(outbox).fasten(overlay);
 
 	make_form_bottom();
 
-	auto &tbpipe {outbox};
-	auto &tbpipe_overlay {overlay};
 	overlay.events().dbl_click([&] { show_queue(); queue_panel.focus(); });
 	btn_settings.tooltip("Ctrl+S");
 
@@ -348,6 +337,7 @@ void GUI::make_form()
 			return;
 		}
 		g_exiting = true;
+		outbox.hide_output();
 		if(queue_checks) queue_checks->shutdown();
 		if(live) { live->shutdown(); live_save_log(); }
 		t_load_qitem_data.stop();
@@ -489,7 +479,6 @@ void GUI::make_form_bottom()
 
 	btndl.enabled(false);
 	plc["prog"] << prog;
-	plc["separator"] << separator;
 	plc["l_preset"] << l_preset;
 	plc["expcol"] << expcol;
 	plc["gpopt"] << gpopt;
@@ -498,8 +487,7 @@ void GUI::make_form_bottom()
 	plc["btndl"] << btndl;
 	plc["btnq"] << btnq;
 
-	plc.field_display("prog", false);
-	plc.field_display("separator", true);
+	plc.field_display("prog", true);
 	plc.field_display("btncopy", false);
 	plc.field_display("btncopy_spacer", false);
 	plc.field_display("l_preset", conf.cb_show_preset);
@@ -761,9 +749,8 @@ void GUI::make_form_bottom()
 	expcol.events().click([&]
 	{
 		auto wdsz {api::window_size(*this)};
-		const auto px {(nana::API::screen_dpi(true) >= 144) * queue_panel.visible()};
 		auto &plc {get_place()};
-		change_field_attr(plc, "Bottom", "weight", 325 - 240 * expcol.collapsed() - 27 * queue_panel.visible() - px);
+		change_field_attr(plc, "Bottom", "weight", 325 - 240 * expcol.collapsed());
 		auto &bot {bottoms.current()};
 		if(expcol.collapsed())
 		{
@@ -1151,7 +1138,7 @@ void GUI::make_message_handlers()
 				{
 					l_url.events().mouse_up.emit({}, l_url);
 					if(!queue_panel.visible())
-						show_queue(true);
+						show_queue();
 				}
 			}
 		}
@@ -1399,7 +1386,6 @@ void GUI::make_message_handlers()
 				if(queue_panel.visible())
 					show_output();
 				else show_queue();
-				api::refresh_window(*this);
 				return false;
 			}
 		}
@@ -1598,9 +1584,10 @@ void GUI::make_message_handlers()
 	});
 
 
-	msg.make_before(WM_COLORED_AREA_CLEAR, [&](UINT, WPARAM ca, LPARAM, LRESULT *)
+	msg.make_before(WM_OUTBOX_REPLACE, [&](UINT, WPARAM target, LPARAM value, LRESULT *)
 	{
-		reinterpret_cast<textbox::colored_area_access_interface*>(ca)->clear();
+		auto &args = *reinterpret_cast<std::pair<std::wstring, std::string>*>(value);
+		reinterpret_cast<GUI::Outbox*>(target)->caption(std::move(args.second), std::move(args.first));
 		return false;
 	});
 
@@ -1623,7 +1610,7 @@ void GUI::make_message_handlers()
 	{
 		auto &outbox {*reinterpret_cast<GUI::Outbox*>(wparam)};
 		auto &args {*reinterpret_cast<std::pair<std::wstring, std::string>*>(lparam)};
-		outbox.append(args.first, args.second);
+		outbox.append(std::move(args.first), std::move(args.second));
 		return false;
 	});
 }

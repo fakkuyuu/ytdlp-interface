@@ -18,6 +18,58 @@
 #include <exception>
 #include <string_view>
 
+#include "../ytdlp-interface/output_view.hpp"
+#include <nana/gui/widgets/textbox.hpp>
+#include <nana/gui/widgets/panel.hpp>
+#include <nana/gui/widgets/progress.hpp>
+
+static void test_output_switches()
+{
+	nana::form fm{nana::rectangle{10,10,940,700}};
+	nana::panel<false> queue{fm};
+	nana::textbox output{fm};
+	nana::progress bar{fm};
+	fm.div(output_view::layout);
+	fm["Top"].fasten(queue).fasten(output);
+	fm["prog"] << bar;
+	output.editable(false);
+	output.line_wrapped(true);
+	output.hide();
+	fm.collocate();
+	fm.show();
+	bar.amount(1000);
+	bar.value(365);
+	const auto bar_y = bar.pos().y;
+	const auto height = queue.size().height;
+	assert(bar.visible() && bar.size().height && bar_y >= int(height) && height > 0);
+	std::string log;
+	while(log.size() < 4 * 1024 * 1024)
+		log += "[download] Sample recording 1920x1080 60fps 1.37x ETA 02:59:04   part 1049\n";
+	output_view::cache cache;
+	int loads = 0, appends = 0;
+	auto before = std::chrono::steady_clock::now();
+	for(int n = 0; n < 25; ++n)
+	{
+		queue.hide();
+		if(n == 10) log += "Another line from FFmpeg\n";
+		cache.sync(log, false, [&](std::string_view text) {
+			output.caption(std::string(text));
+			++loads;
+		}, [&](std::string_view tail) {
+			output.append(std::string(tail), false);
+			++appends;
+		});
+		output.show();
+		assert(output.visible() && bar.visible() && bar.pos().y == bar_y && bar.value() == 365);
+		output.hide();
+		queue.show();
+		assert(queue.visible() && height == queue.size().height && bar.visible() && bar.pos().y == bar_y);
+	}
+	assert(loads == 1 && appends == 1 && cache.shown.ends_with("Another line from FFmpeg\n"));
+	std::cout << "Output switch: 25 Nana round trips, 4 MiB log, one load, one append, stable progress bar, elapsed_ms="
+		<< std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - before).count() << std::endl;
+}
+
 static void test_archive_colors()
 {
 	using namespace live_watch;
@@ -151,6 +203,7 @@ int main(int argc, char **argv)
 		formats_dialog(true, true, false, format_order);
 		return 0;
 	}
+	test_output_switches();
 	test_archive_colors();
 	const auto result = _spawnl(_P_WAIT, argv[0], argv[0], "--r24-close", static_cast<char*>(nullptr));
 	// Allow a future Nana version that handles hidden columns gracefully.

@@ -12,6 +12,7 @@
 #include "download_progress.hpp"
 #include "local_encode.hpp"
 #include "queue_archive.hpp"
+#include "output_view.hpp"
 #include "local_encoder_fixture.hpp"
 int main(int argc, char **argv)
 {
@@ -102,6 +103,7 @@ LW_FILE:"D:\\Custom path\\test.mkv"
 	test_download_progress();
 	test_local_encode();
 	test_queue_archive();
+	test_output_view();
 	test_live_fallback();
 	test_exit_confirmation();
 	test_recording_diagnostics();

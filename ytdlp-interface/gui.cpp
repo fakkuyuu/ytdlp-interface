@@ -245,7 +245,7 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 	use_ffmpeg_location = !ffmpeg_location_in_conf_file();
 
 	center(MINW, MINH);
-	show_queue(false);
+	show_queue();
 	if(conf.gpopt_hidden)
 	{
 		expcol.events().click.emit({}, expcol);
@@ -300,7 +300,6 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 	using widgets::theme;
 	auto &bottom {bottoms.at(url)};
 	auto &tbpipe {outbox};
-	auto &tbpipe_overlay {overlay};
 	auto &working {bottom.working};
 	auto &graceful_exit {bottom.graceful_exit};
 
@@ -333,13 +332,7 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 			item.check(false);
 			item.fgcolor(lbq.fgcolor());
 		}
-		if(tbpipe.current() == url)
-		{
-			tbpipe.clear();
-			if(tbpipe_overlay.visible() && btnq.caption().find("queue") != -1)
-				tbpipe.show(url);
-		}
-		else tbpipe.clear(url);
+		tbpipe.clear(url);
 		if(bottom.cbargs)
 		{
 			bool check {true};
@@ -752,8 +745,6 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 		cmd += cmd2;
 		//display_cmd = cmd;
 
-		if(tbpipe.current() == url)
-			tbpipe.clear();
 
 		if(bottom.queue_info_ready)
 			queue_save_item(bottom, {item.text(1), item.text(2), "queued", "---",
@@ -765,24 +756,11 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 			queue_access::worker access;
 			if(g_exiting) return;
 			working = true;
-			auto ca {tbpipe.colored_area_access()};
-			bool ca_change {false};
-			if(outbox.current() == url)
-			{
-				SendMessage(hwnd, WM_COLORED_AREA_CLEAR, reinterpret_cast<WPARAM>(ca), 0);
-				ca_change = true;
-			}
 			if(fs::exists(conf.ytdlp_path))
 				tbpipe.append(url, L"[GUI] executing command line: " + display_cmd + L"\n\n");
 			else tbpipe.append(url, L"ytdlp.exe not found: " + conf.ytdlp_path.wstring());
-			auto p {ca_change ? ca->get(0) : nullptr};
-			if(ca_change)
-				p->count = 1;
 			if(!fs::exists(conf.ytdlp_path))
 			{
-				if(ca_change)
-					p->fgcolor = theme::is_dark() ? nana::color {"#f99"} : nana::color {"#832"};
-				SendMessage(hwnd, WM_REFRESH, reinterpret_cast<WPARAM>(tbpipe.handle()), 0);
 				if(qurl == url)
 					btndl.caption("Start download");
 				bottom.started = false;
@@ -792,9 +770,6 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 					bottom.dl_thread.detach();
 				return;
 			}
-			if(ca_change)
-				p->fgcolor = theme::is_dark() ? theme::path_link_fg : nana::color {"#569"};
-			SendMessage(hwnd, WM_REFRESH, reinterpret_cast<WPARAM>(tbpipe.handle()), 0);
 			ULONGLONG prev_val {0};
 			bool playlist_progress {false};
 
@@ -960,10 +935,12 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 				prev_val = completed;
 			};
 
-			if(!collection) bottom.prog_amount = 1000;
+			bottom.prog_amount = 1000;
+			bottom.progval_shadow = 0;
 			if(url == qurl)
 			{
-				if(!collection) prog.amount(1000);
+				prog.amount(1000);
+				prog.shadow_progress(1000, 0);
 				prog.value(0);
 				prog.caption("");
 			}
@@ -975,9 +952,7 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 
 			auto cb_append = [url, this](std::string text, bool keyword)
 			{
-				if(keyword)
-					outbox.set_keyword(text);
-				else outbox.append(url, text);
+				if(!keyword) outbox.append(url, std::move(text));
 			};
 			bottom.printed_path.clear();
 			bottom.merger_path.clear();
@@ -1077,14 +1052,6 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 					i_taskbar->SetProgressState(hwnd, TBPF_NOPROGRESS);
 				btndl.enabled(true);
 				tbpipe.append(url, "\n[GUI] " + conf.ytdlp_path.filename().string() + " process has exited\n");
-				if(tbpipe.current() == url)
-				{
-					ca = tbpipe.colored_area_access();
-					p = ca->get(tbpipe.text_line_count() - 2);
-					p->count = 1;
-					p->fgcolor = theme::is_dark() ? theme::path_link_fg : nana::color {"#569"};
-					SendMessage(hwnd, WM_REFRESH, reinterpret_cast<WPARAM>(tbpipe.handle()), 0);
-				}
 				if(qurl == url)
 					btndl.caption("Start download");
 				bottom.started = false;
@@ -1134,16 +1101,6 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 		else if(text.find('%') != -1)
 			lbq.set_line_text(url, {"", "", "stopped (" + text + ")", "", "", "", "", ""});
 		else lbq.set_line_text(url, {"", "", "stopped", "", "", "", "", ""});
-		if(tbpipe.current() == url)
-		{
-			auto ca {tbpipe.colored_area_access()};
-			auto p {ca->get(tbpipe.text_line_count() - 2)};
-			p->count = 1;
-			if(graceful_exit)
-				p->fgcolor = theme::is_dark() ? theme::path_link_fg : nana::color {"#569"};
-			else p->fgcolor = theme::is_dark() ? nana::color {"#f99"} : nana::color {"#832"};
-		}
-		nana::API::refresh_window(tbpipe);
 		btndl.enabled(true);
 		if(qurl == url)
 			btndl.caption("Start download");
@@ -1469,19 +1426,7 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 					media_title = "Can't parse the JSON data produced by yt-dlp! See output for details.";
 					lbq.set_line_text(url, {"", "", "error", "", "", "", "", ""});
 					outbox.caption(e.what() + std::string {"\n\n"} + media_info, url);
-					if(outbox.current() == url)
-					{
-						auto ca {outbox.colored_area_access()};
-						//ca->clear();
-						SendMessage(hwnd, WM_COLORED_AREA_CLEAR, reinterpret_cast<WPARAM>(ca), 0);
-						auto p {ca->get(0)};
-						p->fgcolor = ::widgets::theme::is_dark() ? ::widgets::theme::path_link_fg : color {"#569"};
-					}
-					if(!queue_panel.visible() && overlay.visible())
-					{
-						outbox.widget::show();
-						overlay.hide();
-					}
+
 				};
 
 				if(bottom.is_ytlink && !bottom.is_ytchan || bottom.is_bcplaylist || bottom.is_scplaylist || bottom.is_gen_playlist)
@@ -1934,19 +1879,6 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 
 							auto cmdline {bottom.playlist_vid_cmdinfo.empty() ? to_utf8(bottom.cmdinfo) : to_utf8(bottom.playlist_vid_cmdinfo)};
 							outbox.caption("[GUI] got error executing command line: " + cmdline + "\n\n" + media_info + "\n", url);
-							if(outbox.current() == url)
-							{
-								auto ca {outbox.colored_area_access()};
-								//ca->clear();
-								SendMessage(hwnd, WM_COLORED_AREA_CLEAR, reinterpret_cast<WPARAM>(ca), 0);
-								auto p {ca->get(0)};
-								p->fgcolor = ::widgets::theme::is_dark() ? ::widgets::theme::path_link_fg : color {"#569"};
-							}
-							if(!queue_panel.visible() && overlay.visible())
-							{
-								outbox.widget::show();
-								overlay.hide();
-							}
 							if(vidsel_item.m && lbq.item_from_value(url).selected())
 							{
 								auto &m {*vidsel_item.m};
@@ -2077,74 +2009,31 @@ bool GUI::apply_theme(bool dark)
 		}
 	}
 
-	const auto &text {outbox.current_buffer()};
-	if(!text.empty())
-	{
-		auto ca {outbox.colored_area_access()};
-		ca->clear();
-		auto p {ca->get(0)};
-		if(text.starts_with("[GUI]"))
-		{
-			p->count = 1;
-			p->fgcolor = theme::is_dark() ? theme::path_link_fg : nana::color {"#569"};
-		}
-		if(text.rfind("[GUI] ") != 0)
-		{
-			p = ca->get(outbox.text_line_count() - 2);
-			p->count = 1;
-			if(text.rfind("WM_CLOSE") == -1)
-				p->fgcolor = widgets::theme::is_dark() ? widgets::theme::path_link_fg : nana::color {"#569"};
-			else p->fgcolor = widgets::theme::is_dark() ? nana::color {"#f99"} : nana::color {"#832"};
-		}
-		nana::API::refresh_window(outbox);
-	}
-
 	bgcolor(theme::fmbg);
 	queue_panel.bgcolor(theme::fmbg);
 	start_on_add.bgcolor(theme::fmbg);
 	refresh_widgets();
+	outbox.update_theme();
 	lbq.refresh_theme();
 
 	return false; // don't refresh widgets a second time, already done once in this function
 }
 
 
-void GUI::show_queue(bool freeze_redraw)
+// Both panels occupy the same Top field. Never resize the queue or reflow
+// the wrapped log just to switch views. The selected item's bar stays visible.
+void GUI::show_queue()
 {
-	if(freeze_redraw)
-		SendMessage(hwnd, WM_SETREDRAW, FALSE, 0);
-	const auto px {nana::API::screen_dpi(true) >= 144};
-	change_field_attr("Bottom", "weight", 298 - 240 * expcol.collapsed() - px);
-	auto &plc {get_place()};
 	btnq.caption("Show output");
-	plc.field_display("prog", false);
-	plc.field_display("separator", true);
-	plc.collocate();
-	outbox.highlight(false);
-	outbox.hide();
-	overlay.hide();
+	outbox.hide_output();
 	queue_panel.show();
-	if(freeze_redraw)
-		SendMessage(hwnd, WM_SETREDRAW, TRUE, 0);
-	SendMessage(hwnd, WM_REFRESH, reinterpret_cast<WPARAM>(handle()), 0);
 }
-
 
 void GUI::show_output()
 {
-	SendMessage(hwnd, WM_SETREDRAW, FALSE, 0);
-	change_field_attr("Bottom", "weight", 325 - 240 * expcol.collapsed());
 	btnq.caption("Show queue");
-	auto &curbot {bottoms.current()};
-	auto &plc {get_place()};
-	plc.field_display("prog", true);
-	plc.field_display("separator", false);
-	plc.collocate();
 	queue_panel.hide();
-	outbox.show(curbot.url);
-	outbox.highlight(conf.kwhilite);
-	outbox.enable_caret();
-	SendMessage(hwnd, WM_SETREDRAW, TRUE, 0);
+	outbox.show(bottoms.current().url);
 }
 
 
@@ -2682,8 +2571,7 @@ void GUI::begin_local(gui_bottom &bot)
 	if(!queue_store().clear_done(nana::to_utf8(key))) queue_write_failed = true;
 	restored_completed.erase(key);
 	lbq.set_line_text(key, {"", "", "started", " ", "", "", "", ""});
-	if(outbox.current() == key) outbox.clear();
-	else outbox.clear(key);
+	outbox.clear(key);
 	if(key == qurl)
 	{
 		btndl.caption("Stop encode");

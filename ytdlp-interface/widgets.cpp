@@ -811,13 +811,13 @@ int Combox::caption_index()
 }
 
 
-void Textbox::create(nana::window parent, bool visible)
+void Textbox::create(nana::window parent, bool visible, bool theme_on_expose)
 {
 	main_thread_id = std::this_thread::get_id();
 	hwnd_parent = reinterpret_cast<HWND>(reinterpret_cast<nana::form*>(nana::api::get_widget(parent))->native_handle());
 	textbox::create(parent, visible);
 	refresh_theme();
-	events().expose([this] { refresh_theme(); });
+	if(theme_on_expose) events().expose([this] { refresh_theme(); });
 	nana::drawing {*this}.draw([](nana::paint::graphics &g)
 	{
 		g.rectangle(false, nana::color {"#999A9E"});

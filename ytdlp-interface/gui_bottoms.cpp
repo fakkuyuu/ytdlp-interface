@@ -87,10 +87,11 @@ GUI::gui_bottom *GUI::gui_bottoms::back() const
 void GUI::gui_bottoms::show(std::wstring key)
 {
 	auto &bot {*bottoms.at(key)};
-	gui->prog.caption(bot.progtext);
-	gui->prog.amount(bot.prog_amount);
-	gui->prog.value(bot.progval);
+	// Older metadata-only rows can have a zero progress range.
+	gui->prog.amount(bot.prog_amount ? bot.prog_amount : 1000);
 	gui->prog.shadow_progress(1000, bot.progval_shadow);
+	gui->prog.value(bot.progval);
+	gui->prog.caption(bot.progtext);
 	gui->bot_showing = true;
 	gui->btndl.enable(index(key) > 0);
 	if(!conf.common_dl_options)
