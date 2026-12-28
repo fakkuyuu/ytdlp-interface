@@ -1,0 +1,24 @@
+name: Check queue file sharing on Windows
+on:
+  push:
+    branches: [verify/queue-sharing-2.21.1]
+permissions:
+  contents: read
+jobs:
+  queue:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reproduce the sharing violation on upstream v2.21.1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          git fetch --no-tags --depth=1 origin 56b991ca053bc64344cec6ea5111c11c68b743c4
+          git archive --format=zip --output=stock.zip 56b991ca053bc64344cec6ea5111c11c68b743c4 ytdlp-interface/queue_storage.hpp ytdlp-interface/json.hpp
+          Expand-Archive stock.zip -DestinationPath stock
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 /O2 /Istock\ytdlp-interface tests\queue_sharing.cpp /Fe:base.exe && base.exe baseline"
