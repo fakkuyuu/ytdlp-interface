@@ -50,6 +50,13 @@ void sharing(const fs::path &folder, bool baseline, bool source)
     // Windows can also return error 5 even though the file is writable.
     if(source) std::ofstream{tmp}.close();
     reader lock(source ? tmp : path);
+    if(!source && !baseline)
+    {
+        // An unchanged save must succeed without replacing a locked file.
+        assert(cache.save_data(url, old_record));
+        assert(error_message().empty() && !fs::exists(tmp));
+        std::cout << "Unchanged data: saved without replacement" << std::endl;
+    }
     std::atomic<bool> returned{false};
     std::thread release([&] {
         const auto deadline = std::chrono::steady_clock::now() + 3s;

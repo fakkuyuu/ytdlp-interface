@@ -22,3 +22,9 @@ jobs:
           Expand-Archive stock.zip -DestinationPath stock
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 /O2 /Istock\ytdlp-interface tests\queue_sharing.cpp /Fe:base.exe && base.exe baseline && base.exe baseline temp"
+      - name: Check transient, persistent, concurrent and unchanged saves
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 /O2 /Iytdlp-interface tests\queue_sharing.cpp /Fe:queue.exe && queue.exe patched && queue.exe patched temp && queue.exe"
