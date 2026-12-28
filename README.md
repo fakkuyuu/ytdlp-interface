@@ -1,4 +1,13 @@
 # ytdlp-interface
+
+This is the [fakkuyuu fork](https://github.com/fakkuyuu/ytdlp-interface/releases).
+The original application is [MIT licensed](LICENSE). The Windows executable
+includes statically linked bit7z and is distributed under GPL-2.0-or-later.
+Each release includes `ytdlp-interface-LICENSES.txt` with the full terms and
+a link to the matching source. The source ZIP includes the
+[build steps](.github/workflows/windows-build.yml) and library sources in
+`ytdlp-interface dependencies.7z` (including `bit7z/LICENSE`).
+
 This is a Windows graphical interface for [yt-dlp](https://github.com/yt-dlp/yt-dlp), that is designed as a simple YouTube downloader. Since v1.2, the interface also accepts non-YouTube URLs, so theoretically it can be used to download from any site that `yt-dlp` supports (see [the list](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md)).
 
 To use, unpack the archive in a new folder at a location of your choice, and run `ytdlp-interface.exe`.
