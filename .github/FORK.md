@@ -5,7 +5,13 @@
 - `custom` is the approved line, starting with r13. Neither daily sync nor building changes this branch.
 - The old fix/recover-unfinished-downloads branch remains at r13 as a fallback.
 
-**Sync upstream** runs daily at 21:17 UTC and can be started manually from main. Only stable upstream releases are merged into integration. Merges keep their parents. A new release increments the fork revision. Existing candidates are retained and a clean sync does not rebuild them. An incoming .github change or a conflict fails the sync. See the job summary, resolve conflicts on integration, and push a merge commit with an increased revision. To retry a failed build, use Re-run jobs on that build or run Build Windows x64 on integration.
+**Sync upstream** runs daily at 21:17 UTC and can be started manually from main. It updates the upstream mirror on main and links any pending stable release in the job summary. It never pushes to integration or custom. Changes to upstream automation require manual review.
+
+## Review a stable release
+
+1. Compare the release with the last shared commit and check the affected behavior in integration, even when Git reports no conflicts. Keep fork fixes that cover more cases. Check queue recovery, channel downloads, Watch, local encoding, the formats dialog and the fork updater where relevant.
+2. Merge the reviewed stable tag into integration, keeping both parents. Resolve overlaps by behavior, keep the fork build workflow intact, and increase the revision in ytdlp-interface/fork_update.hpp. Document any upstream fixes superseded by fork code in the merge commit.
+3. Push integration to run **Build Windows x64**. Check the build and regression tests for that exact commit. A failed build can be rerun or dispatched manually on integration. Publishing stays separate.
 
 ## Test and approve
 

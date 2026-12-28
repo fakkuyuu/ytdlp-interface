@@ -10,7 +10,6 @@ on:
       - '.github/scripts/sync.sh'
 permissions:
   contents: write
-  actions: write
 concurrency:
   group: fork-maintenance
   cancel-in-progress: false
@@ -23,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Track upstream main and test new stable releases
+      - name: Track upstream main and flag new releases for review
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/sync.sh
