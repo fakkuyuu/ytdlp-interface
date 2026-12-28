@@ -21,4 +21,4 @@ jobs:
           git archive --format=zip --output=stock.zip 56b991ca053bc64344cec6ea5111c11c68b743c4 ytdlp-interface/queue_storage.hpp ytdlp-interface/json.hpp
           Expand-Archive stock.zip -DestinationPath stock
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 /O2 /Istock\ytdlp-interface tests\queue_sharing.cpp /Fe:base.exe && base.exe baseline"
+          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 /O2 /Istock\ytdlp-interface tests\queue_sharing.cpp /Fe:base.exe && base.exe baseline && base.exe baseline temp"

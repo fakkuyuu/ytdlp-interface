@@ -39,18 +39,21 @@ struct reader
     ~reader() { close(); }
 };
 
-void sharing(const fs::path &folder, bool baseline)
+void sharing(const fs::path &folder, bool baseline, bool source)
 {
     store cache(folder);
     const auto path = folder / (key(url) + ".json");
     auto tmp = path;
     tmp += ".tmp";
     assert(cache.save_data(url, old_record));
-    reader lock(path);
+    // Denying delete on the rename source gives error 32. On the destination
+    // Windows can also return error 5 even though the file is writable.
+    if(source) std::ofstream{tmp}.close();
+    reader lock(source ? tmp : path);
     std::atomic<bool> returned{false};
     std::thread release([&] {
         const auto deadline = std::chrono::steady_clock::now() + 3s;
-        while(!returned && !fs::exists(tmp) && std::chrono::steady_clock::now() < deadline)
+        while(!returned && !(source ? fs::file_size(tmp)>0 : fs::exists(tmp)) && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(1ms);
         std::this_thread::sleep_for(75ms);
         lock.close();
@@ -60,17 +63,19 @@ void sharing(const fs::path &folder, bool baseline)
     returned = true;
     release.join();
     const std::string msg = error_message();
-    std::cout << "save_data on transient reader: " << (saved ? "OK" : msg) << std::endl;
+    std::cout << (source ? "Temp" : "Destination") << " reader: " << (saved ? "OK" : msg) << std::endl;
     assert(saved != baseline);
-    assert(!fs::exists(tmp));
+    if(!baseline || !source) assert(!fs::exists(tmp));
     assert(cache.read_data(url) == (baseline ? old_record : new_record));
     if(baseline)
     {
-        assert(msg.find("Replacing file, system error 32") != std::string::npos);
-        std::cout << "Unmodified v2.21.1: reproduced error 32 with one writer" << std::endl;
+        assert(msg.find("Replacing file, system error 32") != std::string::npos ||
+               (!source && msg.find("Replacing file, system error 5") != std::string::npos));
+        std::cout << "Unmodified v2.21.1: reproduced replacement failure with one writer" << std::endl;
         return;
     }
     assert(msg.empty());
+    if(source) return;
     assert(std::chrono::steady_clock::now() - begin < 3s);
     {
         reader held(path);
@@ -78,7 +83,8 @@ void sharing(const fs::path &folder, bool baseline)
         assert(!cache.save_data(url, old_record));
         const auto elapsed = std::chrono::steady_clock::now() - begin;
         assert(elapsed < 4s);
-        assert(error_message().find("Replacing file, system error 32") != std::string::npos);
+        assert(error_message().find("Replacing file, system error 32") != std::string::npos ||
+               error_message().find("Replacing file, system error 5") != std::string::npos);
         assert(!fs::exists(tmp));
         assert(cache.read_data(url) == new_record);
         std::cout << "Persistent lock: bounded failure in "
@@ -143,7 +149,7 @@ int main(int argc, char **argv)
     sandbox d;
     auto dir = d.root / "unfinished_qitems";
 #ifdef _WIN32
-    if(argc == 2) { sharing(dir, std::string_view(argv[1]) == "baseline"); return 0; }
+    if(argc >= 2) { sharing(dir, std::string_view(argv[1]) == "baseline", argc > 2); return 0; }
 #endif
     concurrent(dir);
 }
