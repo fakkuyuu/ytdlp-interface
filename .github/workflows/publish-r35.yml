@@ -1,0 +1,120 @@
+name: Publish v2.21.0-r35
+run-name: Publish approved Windows build 52193868019 with English notes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-r35.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: fork-maintenance
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'fakkuyuu/ytdlp-interface' && github.ref == 'refs/heads/main' && github.actor == 'fakkuyuu' && github.triggering_actor == 'fakkuyuu' && github.event.before == 'b9eef7b0e80eae96ee2d12f3e8d503e9a2f82c70'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify the approved run and commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: '52193868019'
+        run: bash .github/scripts/approve.sh
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '52193868019'
+          name: fork-update-archive
+          path: out/archive
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '52193868019'
+          name: ytdlp-interface-windows-x64
+          path: out/tested
+      - name: Confirm identical executable and publish the approved archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.check.outputs.sha }}
+          TAG: ${{ steps.check.outputs.tag }}
+          RUN_ID: '52193868019'
+        run: |
+          set -euo pipefail
+          test "$SHA" = "b4c5d0e8ddef54b9a91b2fc15b7809bf7c5c5915"
+          test "$TAG" = "v2.21.0-r35"
+          arc=out/archive/ytdlp-interface.7z
+          test -s "$arc"
+          test -s out/tested/ytdlp-interface.exe
+          test "$(7z l -ba -slt "$arc" | grep '^Path = ')" = 'Path = ytdlp-interface.exe'
+          7z x -so "$arc" ytdlp-interface.exe | cmp - out/tested/ytdlp-interface.exe
+          sum=$(sha256sum out/tested/ytdlp-interface.exe | cut -d' ' -f1)
+          test "$sum" = "92a5699742d4344584ca11522b70614e7ecd33e94bf488a0ae021ece21de5b02"
+          cat > out/notes <<'RELEASE_NOTES_R35'
+          - **Windows 10/11 x64** · This unofficial fork of [ErrorFlynn/ytdlp-interface v2.21.0](https://github.com/ErrorFlynn/ytdlp-interface/releases/tag/v2.21.0) adds automatic YouTube live recording, local video encoding, and new ways to manage the download queue.
+          - **New in r35** · Click **Open** next to **Download folder** to open the selected item's destination in File Explorer. Click the path itself to change the folder.
+
+          ## Installation and updates
+
+          Download **ytdlp-interface.7z** from Assets below. It contains only `ytdlp-interface.exe`. Close the app and replace the executable in your existing 64-bit installation. Keep `7z.dll`, your settings, and the other files in place. For a fresh installation, extract the [upstream 64-bit package](https://github.com/ErrorFlynn/ytdlp-interface/releases/download/v2.21.0/ytdlp-interface.7z) first.
+
+          If you already use a version of this fork with in-app updates, open **Settings → Updater → Update**. Startup checks can show a notification in the title bar. You choose when to install the update.
+
+          ## What this fork adds to v2.21.0
+
+          ### YouTube Live Watch
+
+          - Register multiple channels by URL or @handle, drag a channel link onto **Live watch**, or right-click a video in the queue and choose **Watch channel live**.
+          - The app checks enabled channels every 60 seconds by default. You can change the interval, pause individual channels, or check immediately. Monitoring runs while the app is open and resumes on the next launch.
+          - When a stream goes live, recording starts automatically. The default setting tries to record from the beginning and retries from the current position if that fails. If a channel has no Streams tab, the app also checks its `/live` page.
+          - Use separate recording arguments, skip sleep options, and optionally use cookies for checks. By default, recordings go into folders named after the channel and its ID. A custom output template can override this layout.
+          - Live Watch remembers saved video IDs to avoid recording the same stream twice.
+
+          ### Recording history and archive checks
+
+          - Press **F8** to see recording times, channels, titles, results, file sizes, and error details. The history stays separate from the download queue and remains available if you delete a recording.
+          - Open the video, channel, or output folder, copy the URL, or send an archive to the regular queue. **Add to queue** lets you review settings first. **Download** starts the job when a slot is free.
+          - The color-coded **Archive** column in both views distinguishes live and upcoming streams, processing archives (`post_live`), processed archives (`was_live`), and access states such as members-only, private, removed, and unlisted.
+          - Recheck selected videos or all supported entries without downloading them. The main queue can also check Twitch VODs.
+
+          ### Download queue
+
+          - Show **Channel**, **Upload date**, **Date added**, and **Archive**. Sort by any column, save column order and widths, and return to manual ordering by dragging rows.
+          - Preview file size estimates when available. Customize status colors for light and dark themes and enable alternating row colors.
+          - Copy or open multiple URLs, open channels from the context menu, and toggle **Start downloads on add** in the main window.
+          - Undo or redo up to 20 queue additions and removals. Preview the affected titles and keep the history across restarts.
+          - Enable **Settings → Queuing → Keep completed items in the queue after restart** to retain completed rows without downloading them again.
+          - Copy YouTube debug info during an ad to add the ad video URL to the queue. Automatic detection on window activation is optional.
+
+          ### Download and encoding progress
+
+          - Keep the progress bar visible in the queue. Standard downloads show transfer speed, remaining time, estimated finish time, bytes saved, and estimated final size when the necessary data is available.
+          - Track FFmpeg encoding while downloading YouTube videos and Twitch VODs. The display uses the encoding speed multiplier and the duration of the selected section when applicable.
+          - Track separate video and audio transfers and distinguish merging and post-processing from completion. When duration is unknown, the display shows elapsed time and saved size.
+
+          `36.5% | 1.37x | ETA 02:59:04 | Finish 23:08:51 | 3.12 GiB / ~8.54 GiB`
+
+          ### Local video encoding
+
+          - Drag existing videos into the main queue or choose **Queue actions → Add local videos to encode**. Local files are processed one at a time.
+          - Reuse supported `ffmpeg_o:` options from **Custom arguments**. The default is Intel QSV HEVC Main10. NVENC, AMF, and software encoders can be selected with compatible FFmpeg options and hardware.
+          - The original stays intact. A successful encode is saved as `name.encoded.mp4`. If that name already exists, the app uses `name.encoded (2).mp4`, and so on.
+
+          ### Performance and reliability
+
+          - Large queues load in the background. Switching between the queue and **Show output** avoids rebuilding the entire log.
+          - The app avoids redundant settings writes, recovers queue entries more reliably after a crash, and preserves Japanese text and emoji in saved titles.
+          - Fixed a crash when closing **Select formats** with hidden columns. The app asks before exiting during downloads, local encodes, or live recordings.
+
+          ## Build details
+
+          - Based on v2.21.0. This build does not include all changes from upstream v2.21.1.
+          - [Source at b4c5d0e](https://github.com/fakkuyuu/ytdlp-interface/tree/b4c5d0e8ddef54b9a91b2fc15b7809bf7c5c5915) · [Windows build and tests](https://github.com/fakkuyuu/ytdlp-interface/actions/runs/52193868019)
+          - SHA-256 of `ytdlp-interface.exe` — `92a5699742d4344584ca11522b70614e7ecd33e94bf488a0ae021ece21de5b02`
+          RELEASE_NOTES_R35
+          git push --atomic origin "$SHA:refs/heads/custom" "$SHA:refs/tags/$TAG"
+          gh release create "$TAG" "$arc" --verify-tag --latest --title "ytdlp-interface $TAG (fakkuyuu fork)" --notes-file out/notes
