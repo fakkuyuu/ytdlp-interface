@@ -22,6 +22,28 @@
 #include <nana/gui/widgets/textbox.hpp>
 #include <nana/gui/widgets/panel.hpp>
 #include <nana/gui/widgets/progress.hpp>
+#include <nana/gui/widgets/button.hpp>
+
+static void test_download_folder_row()
+{
+	for(auto width : {860u, 1400u})
+	{
+		nana::form fm{nana::rectangle{10,10,width,220}};
+		nana::label caption{fm, "Download folder:"}, path{fm, "C:\\Sample Folder"};
+		nana::button open{fm, "Open"};
+		fm.div(output_view::options_layout);
+		fm["l_out"] << caption;
+		fm["l_outpath"] << path;
+		fm["open_folder"] << open;
+		fm.collocate();
+		fm.show();
+		assert(path.visible() && open.visible() && path.size().width > 0 && open.size().width > 0);
+		assert(open.pos().y == path.pos().y && open.size().height == path.size().height);
+		assert(path.pos().x + int(path.size().width) < open.pos().x);
+		assert(open.pos().x + open.size().width <= fm.size().width);
+	}
+	std::cout << "Download folder: Open button to the right of path at both widths OK" << std::endl;
+}
 
 static void test_output_switches()
 {
@@ -203,6 +225,7 @@ int main(int argc, char **argv)
 		formats_dialog(true, true, false, format_order);
 		return 0;
 	}
+	test_download_folder_row();
 	test_output_switches();
 	test_archive_colors();
 	const auto result = _spawnl(_P_WAIT, argv[0], argv[0], "--r24-close", static_cast<char*>(nullptr));

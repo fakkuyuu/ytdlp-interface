@@ -499,18 +499,11 @@ void GUI::make_form_bottom()
 	gpopt.size({10, 10}); // workaround for weird caption display bug
 	gpopt.enable_format_caption(true);
 
-	gpopt.div(R"(vert margin=20
-			<weight=25 <l_out weight=122> <weight=15> <l_outpath> > <weight=20>
-			<weight=25 
-				<l_rate weight=144> <weight=15> <tbrate weight=45> <weight=15> <com_rate weight=55> 
-				<> <cbtime weight=304> <> <cbsubs weight=140>
-			> <weight=20>
-			<weight=25 <l_chap weight=67> <weight=10> <com_chap weight=65> <> <cbkeyframes weight=194> <> <cbthumb weight=152> <> <cbmp3 weight=181>>
-			<weight=20> <weight=24 <cbargs weight=164> <weight=15> <com_args> <weight=10> <btnlabel weight=24> <weight=10> <btnerase weight=24>>
-		)");
+	gpopt.div(output_view::options_layout);
 
 	gpopt["l_out"] << l_out;
 	gpopt["l_outpath"] << l_outpath;
+	gpopt["open_folder"] << btn_open_folder;
 	gpopt["l_rate"] << l_rate;
 	gpopt["tbrate"] << tbrate;
 	gpopt["com_rate"] << com_rate;
@@ -835,6 +828,20 @@ void GUI::make_form_bottom()
 	});
 
 	btn_ytfmtlist.events().click([this] { if(!bottoms.current().local_file) fm_formats(); });
+
+	btn_open_folder.tooltip("Open the current download folder in File Explorer");
+	btn_open_folder.events().click([this]
+	{
+		// Read the same setting as the label, never its shortened caption.
+		const auto &configured = conf.common_dl_options ? conf.outpath : bottoms.current().outpath;
+		const auto folder = output_view::download_directory(configured);
+		if(folder.empty() ||
+			reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+		{
+			const auto message = L"Cannot open the download folder:\n" + configured.wstring();
+			MessageBoxW(hwnd, message.c_str(), L"Open download folder", MB_OK | MB_ICONWARNING);
+		}
+	});
 
 	l_outpath.events().click([&]
 	{

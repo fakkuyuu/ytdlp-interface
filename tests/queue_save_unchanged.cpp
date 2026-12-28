@@ -1,5 +1,6 @@
 #include "queue_startup.hpp"
 #include "queue_startup_windows.hpp"
+#include "../ytdlp-interface/output_view.hpp"
 #include "../ytdlp-interface/queue_history.hpp"
 #include <cassert>
 #include <chrono>
@@ -10,6 +11,21 @@ int main(int argc, char **argv)
 	assert(argc == 2);
 	const fs::path root {argv[1]};
 	fs::create_directories(root);
+	{
+		using output_view::download_directory;
+		const auto path = root / fs::path(u8"Folder with spaces \u52d5\u753b");
+		const auto file = path / "sample.mp4";
+		fs::create_directories(path);
+		std::ofstream(file) << "fixture";
+		assert(download_directory({}).empty());
+		assert(download_directory(file).empty());
+		assert(download_directory(path / "missing").empty() && !fs::exists(path / "missing"));
+		assert(fs::equivalent(download_directory(fs::absolute(path)), path));
+		assert(fs::equivalent(download_directory(fs::relative(path)), path));
+		assert(fs::equivalent(download_directory("."), fs::current_path()));
+		assert(fs::equivalent(download_directory(fs::absolute(root).root_path()), fs::absolute(root).root_path()));
+		std::cout << "Download folder: relative, absolute, root, spaces, Unicode, missing and regular file OK" << std::endl;
+	}
 	test_startup(root / "startup");
 #ifdef _WIN32
 	test_startup_windows(root / "windows");

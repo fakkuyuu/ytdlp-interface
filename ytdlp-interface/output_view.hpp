@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -15,6 +16,27 @@ namespace output_view
 					<btnq weight=180> <weight=20> <btndl weight=200> <>>
 			>
 		)";
+
+	inline constexpr char options_layout[] = R"(vert margin=20
+			<weight=25 <l_out weight=122> <weight=15> <l_outpath> <weight=8> <open_folder weight=76>> <weight=20>
+			<weight=25
+				<l_rate weight=144> <weight=15> <tbrate weight=45> <weight=15> <com_rate weight=55>
+				<> <cbtime weight=304> <> <cbsubs weight=140>
+			> <weight=20>
+			<weight=25 <l_chap weight=67> <weight=10> <com_chap weight=65> <> <cbkeyframes weight=194> <> <cbthumb weight=152> <> <cbmp3 weight=181>>
+			<weight=20> <weight=24 <cbargs weight=164> <weight=15> <com_args> <weight=10> <btnlabel weight=24> <weight=10> <btnerase weight=24>>
+		)";
+
+	// Relative paths follow the application's working directory, as for yt-dlp.
+	// Never pass a regular file or an empty setting to the shell.
+	inline std::filesystem::path download_directory(const std::filesystem::path &configured)
+	{
+		if(configured.empty()) return {};
+		std::error_code ec;
+		auto folder = std::filesystem::absolute(configured, ec);
+		if(ec || !std::filesystem::is_directory(folder, ec)) return {};
+		return folder;
+	}
 
 	// A byte limit must not leave the visible buffer starting in the middle
 	// of a UTF-8 character, even after a large burst of FFmpeg diagnostics.

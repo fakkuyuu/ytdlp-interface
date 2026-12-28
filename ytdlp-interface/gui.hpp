@@ -278,6 +278,7 @@ private:
 		btnq {*this, "Show output"}, btncopy {*this, "Apply options to all queue items"};
 	widgets::Label l_out {gpopt, "Download folder:"}, l_rate {gpopt, "Download rate limit:"}, l_chap {gpopt, "Chapters:"};
 	widgets::path_label l_outpath {gpopt, &conf.outpath};
+	widgets::Button btn_open_folder {gpopt, "Open", true};
 	widgets::Combox com_rate {gpopt}, com_args {gpopt}, com_chap {gpopt};
 	widgets::cbox cbkeyframes {gpopt, "Force keyframes at cuts"}, cbmp3 {gpopt, "Convert audio to MP3"}, 
 		cbsubs {gpopt, "Embed subtitles"}, cbthumb {gpopt, "Embed thumbnail"}, 
