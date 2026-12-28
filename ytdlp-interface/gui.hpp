@@ -18,6 +18,7 @@
 #include "queue_startup.hpp"
 #include "fork_update.hpp"
 #include "exit_confirmation.hpp"
+#include "queue_download.hpp"
 #include "output_view.hpp"
 
 #undef min
@@ -57,6 +58,7 @@ private:
 	std::atomic_size_t active_downloads {0};
 	exit_confirmation::prompt exit_prompt;
 	exit_confirmation::activity active_transfers() const;
+	std::atomic_bool reap_downloads {false};
 	std::atomic_bool save_queue {false}, queue_write_failed {false}, metadata_activity_changed {false};
 	bool queue_loaded {false}, queue_write_warning_shown {false}, queue_autostart_pending {false};
 	std::wstringstream multiple_url_text;
@@ -74,7 +76,7 @@ private:
 	std::atomic_size_t local_serial {0};
 	std::atomic_bool local_jobs {false};
 	UINT WM_TASKBAR_BUTTON_CREATED {0};
-	const std::string ver_tag {"v2.21.0"}, title {"ytdlp-interface " + ver_tag.substr(0, 5)};
+	const std::string ver_tag {"v2.21.1"}, title {"ytdlp-interface " + ver_tag};
 	const unsigned MINW {900}, MINH {700}; // min client area size
 	std::wstring last_selected, drag_url;
 	std::unordered_set<std::wstring> completed_to_clear;
@@ -112,11 +114,14 @@ private:
 		bool startup_missing_info {false}, local_file {false};
 		std::atomic_size_t local_order {0};
 		std::shared_ptr<local_encode::state> encoding;
-		bool is_ytlink {false}, use_strfmt {false}, received_procmsg {false}, info_thread_active {false}, is_gen_playlist {false},
+		bool is_ytlink {false}, use_strfmt {false}, info_thread_active {false}, is_gen_playlist {false},
 			is_ytplaylist {false}, is_ytchan {false}, is_bcplaylist {false}, is_bclink {false}, is_bcchan {false}, is_yttab {false},
 			is_scplaylist {false}, cbtime {false}, cbthumb {false}, cbsubs {false}, cbkeyframes {false}, cbmp3 {false}, cbargs {false};
 
-		std::atomic_bool started_on_add {false};
+		std::atomic_bool started_on_add {false}, received_procmsg {false};
+		queue_download::slot download_slot;
+		bool uses_slot() const { return started && !download_slot.released; }
+		bool is_collection() const { return is_playlist() || is_ytchan || is_bcchan || is_yttab; }
 		std::atomic_bool working {false}, graceful_exit {false}, working_info {true}, started {false}, queue_info_ready {false}, fetching_metadata {false};
 		fs::path outpath, outfile, merger_path, download_path, printed_path;
 		nlohmann::json vidinfo, playlist_info;
@@ -375,7 +380,8 @@ private:
 	std::wstring queue_pop_menu(int x, int y);
 
 	void make_columns_menu(nana::menu *m = nullptr);
-	bool process_queue_item(std::wstring url, bool on_add = false);
+	enum class queue_action { toggle, start, stop, on_add };
+	bool process_queue_item(std::wstring url, queue_action action = queue_action::toggle);
 	void make_form();
 	void make_form_bottom();
 	void make_message_handlers();

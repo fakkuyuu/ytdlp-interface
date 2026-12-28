@@ -512,7 +512,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 						for(auto item : startable)
 						{
 							auto url {item.value<lbqval_t>().url};
-							process_queue_item(url);
+							process_queue_item(url, queue_action::start);
 						}
 						autostart_next_item = true;
 					});
@@ -531,7 +531,7 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 								if(!menu_working) break;
 								auto url {item.value<lbqval_t>().url};
 								//on_btn_dl(url);
-								process_queue_item(url);
+								process_queue_item(url, queue_action::stop);
 							}
 							if(menu_working)
 								api::refresh_window(btndl);
@@ -587,12 +587,12 @@ std::wstring GUI::queue_pop_menu(int x, int y)
 					for(auto url : stoppables)
 					{
 						if(!menu_working) break;
-						process_queue_item(url);
+						process_queue_item(url, queue_action::stop);
 					}
 					for(auto url : startables)
 					{
 						if(!menu_working) break;
-						process_queue_item(url);
+						process_queue_item(url, queue_action::start);
 					}
 					if(menu_working)
 						api::refresh_window(btndl);

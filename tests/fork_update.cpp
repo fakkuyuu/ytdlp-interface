@@ -14,6 +14,7 @@
 #include "queue_archive.hpp"
 #include "output_view.hpp"
 #include "local_encoder_fixture.hpp"
+#include "release_checks.hpp"
 int main(int argc, char **argv)
 {
 #ifdef _WIN32
@@ -113,6 +114,7 @@ LW_FILE:"D:\\Custom path\\test.mkv"
 	using namespace fork_update;
 	test_youtube_ad();
 	test_queue_channel();
+	test_release_checks();
 	using nlohmann::json;
 	assert(!revision_of("v2.21.0") && !revision_of("v2.21.0-r13a") && !revision_of("v2.21.0-r65536"));
 	assert(revision_of("v2.21.0-r15") == 15);

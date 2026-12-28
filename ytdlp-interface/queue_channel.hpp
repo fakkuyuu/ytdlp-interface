@@ -8,6 +8,21 @@
 
 namespace queue_channel
 {
+	enum class tab { none, other, media };
+
+	inline tab youtube_tab(std::wstring_view url)
+	{
+		auto path = url.substr(0, url.find_first_of(L"?#"));
+		while(path.ends_with(L'/')) path.remove_suffix(1);
+		auto slash = path.rfind(L'/');
+		if(slash == path.npos) return tab::none;
+		const auto name = path.substr(slash + 1);
+		if(name == L"videos" || name == L"shorts" || name == L"streams" ||
+			name == L"podcasts" || name == L"releases") return tab::media;
+		if(name == L"featured" || name == L"playlists" || name == L"community") return tab::other;
+		return tab::none;
+	}
+
 	// Treat metadata (including old queue files) as untrusted browser input.
 	inline std::string web_link(std::string_view link, bool youtube)
 	{

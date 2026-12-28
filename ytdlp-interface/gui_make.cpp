@@ -1073,29 +1073,28 @@ void GUI::make_message_handlers()
 			switch(pcds->dwData)
 			{
 			case YTDLP_POSTPROCESS:
-				if(bottoms.at(url).started)
-					lbq.set_queue_cell(item, 3, "processing");
-				else return true;
-				if(conf.cb_lengthyproc && !bottoms.at(url).started_on_add && !bottoms.at(url).is_playlist())
+			{
+				if(!bottoms.contains(url)) return true;
+				auto &bottom = bottoms.at(url);
+				if(!bottom.started) return true;
+				lbq.set_queue_cell(item, 3, "processing");
+				if(conf.cb_lengthyproc && !bottom.started_on_add && !bottom.is_collection() && !bottom.received_procmsg)
 				{
-					auto &bottom {bottoms.at(url)};
-					if(!bottom.received_procmsg)
+					bottom.received_procmsg = true;
+					bottom.timer_proc.interval(conf.max_proc_dur);
+					bottom.timer_proc.elapse([this, url]
 					{
-						bottom.received_procmsg = true;
-						bottom.timer_proc.interval(conf.max_proc_dur);
-						bottom.timer_proc.elapse([&, url]
-						{
-							if(bottoms.contains(url))
-							{
-								bottom.timer_proc.stop();
-								bottom.started = false;
-								start_next_urls(url);
-							}
-						});
-						bottom.timer_proc.start();
-					}
+						if(!bottoms.contains(url)) return;
+						auto &current = bottoms.at(url);
+						current.timer_proc.stop();
+						// Free a queue slot without making the running download restartable.
+						if(current.received_procmsg && current.download_slot.release(
+							current.started, current.started_on_add, current.is_collection())) start_next_urls(url);
+					});
+					bottom.timer_proc.start();
 				}
 				break;
+			}
 
 			case YTDLP_DOWNLOAD:
 				lbq.set_queue_cell(item, 3, "downloading");

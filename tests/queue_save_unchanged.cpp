@@ -1,4 +1,6 @@
 #include "queue_startup.hpp"
+#include "../ytdlp-interface/queue_download.hpp"
+#include <future>
 #include "queue_startup_windows.hpp"
 #include "../ytdlp-interface/output_view.hpp"
 #include "../ytdlp-interface/queue_history.hpp"
@@ -28,6 +30,15 @@ int main(int argc, char **argv)
 	}
 	test_startup(root / "startup");
 #ifdef _WIN32
+	{
+		std::promise<void> finish;
+		std::thread worker([gate = finish.get_future()] { gate.wait(); });
+		assert(!queue_download::reap(worker) && worker.joinable());
+		finish.set_value();
+		assert(WaitForSingleObject(worker.native_handle(), 5000) == WAIT_OBJECT_0);
+		assert(queue_download::reap(worker) && !worker.joinable());
+		assert(queue_download::reap(worker));
+	}
 	test_startup_windows(root / "windows");
 	test_startup_windows(root / "retained", true);
 	test_local_windows(root / "local", root / "windows" / "queue-smoke.exe");

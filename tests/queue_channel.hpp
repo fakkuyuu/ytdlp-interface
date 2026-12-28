@@ -5,6 +5,12 @@
 inline void test_queue_channel()
 {
 	using namespace queue_channel;
+	assert(youtube_tab(L"https://www.youtube.com/@band/releases") == tab::media);
+	assert(youtube_tab(L"https://www.youtube.com/@band/releases/?si=test#link") == tab::media);
+	assert(youtube_tab(L"https://www.youtube.com/@band/streams") == tab::media);
+	assert(youtube_tab(L"https://www.youtube.com/@band/playlists") == tab::other);
+	assert(youtube_tab(L"https://www.youtube.com/@band?x=/releases") == tab::none);
+	assert(youtube_tab(L"https://www.youtube.com/@releases") == tab::none);
 	using nlohmann::json;
 	const std::string video = "https://www.youtube.com/watch?v=video";
 	const std::string id = "UC01234567890123456789_-";

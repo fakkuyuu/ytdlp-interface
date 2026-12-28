@@ -2,6 +2,8 @@
 #include "queue_access.hpp"
 #include "queue_columns.hpp"
 #include "queue_archive.hpp"
+#include "queue_channel.hpp"
+#include "ytdlp_release.hpp"
 #include "queue_text.hpp"
 #include "download_progress.hpp"
 #include "local_encode.hpp"
@@ -295,7 +297,7 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 }
 
 
-bool GUI::process_queue_item(std::wstring url, bool on_add)
+bool GUI::process_queue_item(std::wstring url, queue_action action)
 {
 	using widgets::theme;
 	auto &bottom {bottoms.at(url)};
@@ -303,20 +305,30 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 	auto &working {bottom.working};
 	auto &graceful_exit {bottom.graceful_exit};
 
+	const bool on_add = action == queue_action::on_add;
+	const bool running = bottom.started;
+	if((running && (on_add || action == queue_action::start)) ||
+		(!running && action == queue_action::stop)) return false;
 	if(bottom.local_file)
 	{
-		if(bottom.started) bottom.working = false;
+		if(running) bottom.working = false;
 		else schedule_local(bottom);
 		return false;
 	}
-	if(!bottom.started)
+	if(!running)
 	{
-		if(g_exiting) return false;
+		if(g_exiting || bottom.started.exchange(true)) return false;
+		// A finished row may still own its previous thread until the next UI tick.
+		if(!queue_download::reap(bottom.dl_thread))
+		{
+			bottom.started = false;
+			return false;
+		}
+		bottom.download_slot.released = false;
 		exit_confirmation::download transfer(active_downloads);
 		if(qurl == url)
 			btndl.caption("Stop download");
 		bottom.started_on_add = on_add;
-		bottom.started = true;
 		bottom.idx_error = 0;
 		taskbar_overall_progress();
 		auto item {lbq.item_from_value(url)};
@@ -654,7 +666,8 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 		ss << hwnd;
 		auto strhwnd {ss.str()};
 		strhwnd.erase(0, strhwnd.find_first_not_of('0'));
-		if(!bottom.is_ytplaylist && !bottom.is_scplaylist && !bottom.is_gen_playlist && !bottom.is_bcplaylist && !bottom.is_bcchan && !bottom.is_ytchan)
+		const bool collection = bottom.is_collection();
+		if(!collection)
 		{
 			cmd += L"--exec \"after_video:\\\"" + self_path.wstring() + L"\\\" ytdlp_status " + std::to_wstring(YTDLP_POSTPROCESS)
 				+ L" " + strhwnd + L" \\\"" + url + L"\\\"\" ";
@@ -670,8 +683,6 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 			tempfile = receipt;
 			cmd += L"--print-to-file after_move:filepath \"" + tempfile.wstring() + L"\" ";
 		}
-		const bool collection = bottom.is_ytplaylist || bottom.is_ytchan || bottom.is_bcplaylist ||
-			bottom.is_scplaylist || bottom.is_gen_playlist || bottom.is_bcchan || bottom.is_yttab;
 		const size_t expected_files = collection ? bottom.playlist_selected() : std::max<size_t>(1, bottom.sections.size());
 		const double duration_hint = positive_value(bottom.vidinfo, "duration");
 		if(!collection) cmd += download_progress::arguments;
@@ -750,12 +761,12 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 			queue_save_item(bottom, {item.text(1), item.text(2), "queued", "---",
 				item.text(5), item.text(6), item.text(7), item.text(8)});
 
+		working = true;
 		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url, expected_files, collection, duration_hint, on_add,
 			transfer = std::move(transfer)]() mutable
 		{
 			queue_access::worker access;
-			if(g_exiting) return;
-			working = true;
+			if(g_exiting || !working) return;
 			if(fs::exists(conf.ytdlp_path))
 				tbpipe.append(url, L"[GUI] executing command line: " + display_cmd + L"\n\n");
 			else tbpipe.append(url, L"ytdlp.exe not found: " + conf.ytdlp_path.wstring());
@@ -763,11 +774,10 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 			{
 				if(qurl == url)
 					btndl.caption("Start download");
-				bottom.started = false;
 				working = false;
 				transfer.finish();
-				if(bottom.dl_thread.joinable())
-					bottom.dl_thread.detach();
+				bottom.started = false;
+				reap_downloads = true;
 				return;
 			}
 			ULONGLONG prev_val {0};
@@ -1072,8 +1082,7 @@ bool GUI::process_queue_item(std::wstring url, bool on_add)
 				transfer.finish();
 				if(on_add || (close_when_finished && !live_enabled))
 					check_queue_end = true;
-				if(working && bottom.dl_thread.joinable())
-					bottom.dl_thread.detach();
+				reap_downloads = true;
 			}
 		});
 		return true; // started
@@ -1620,16 +1629,12 @@ void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, 
 						if(!bottom.playlist_info.empty())
 						{
 							std::string tab {bottom.is_bcchan ? "[user page] " : "[whole channel] "};
-							std::vector<std::string> tabs {"videos", "featured", "playlists", "shorts", "streams", "community", "podcasts"};
 							if(bottom.is_ytchan)
-								for(const auto &t : tabs)
-									if(url.rfind(L"/" + to_wstring(t)) == url.size() - t.size() - 1)
-									{
-										tab = "[channel tab] ";
-										if(t == "videos" || t == "shorts" || t == "streams" || t == "podcasts")
-											bottom.is_yttab = true;
-										break;
-									}
+							{
+								const auto kind = queue_channel::youtube_tab(url);
+								if(kind != queue_channel::tab::none) tab = "[channel tab] ";
+								bottom.is_yttab = kind == queue_channel::tab::media;
+							}
 							auto media_title {bottom.playlist_info["title"].get<std::string>()};
 							bottom.media_title = media_title;
 
@@ -2199,15 +2204,14 @@ void GUI::get_latest_ytdlp(nana::window parent_for_msgbox)
 				for(auto &el : json_ytdlp["assets"])
 				{
 					std::string url {el["browser_download_url"]};
-					if(url.find(fname) != -1)
+					if(url.contains(fname))
 					{
+						const auto date = ytdlp_release::date(json_ytdlp);
+						if(!date) break;
 						url_latest_ytdlp = url;
 						size_latest_ytdlp = el["size"];
 						url_latest_ytdlp_relnotes = json_ytdlp["html_url"];
-						std::string date {json_ytdlp["published_at"]};
-						ver_ytdlp_latest.year = stoi(date.substr(0, 4));
-						ver_ytdlp_latest.month = stoi(date.substr(5, 2));
-						ver_ytdlp_latest.day = stoi(date.substr(8, 2));
+						ver_ytdlp_latest = version_t(int(date->year()), unsigned(date->month()), unsigned(date->day()));
 						break;
 					}
 				}
@@ -2629,7 +2633,7 @@ void GUI::local_tick()
 		auto &bot = *entry.second;
 		if(!bot.local_file)
 		{
-			if(bot.started) ++active;
+			if(bot.uses_slot()) ++active;
 			continue;
 		}
 		if(bot.local_order && (!next || bot.local_order < next->local_order)) next = &bot;
@@ -2701,7 +2705,7 @@ void GUI::local_tick()
 
 void GUI::process_added_downloads()
 {
-	if((pending_added_urls.empty() && !check_queue_end && !local_jobs) || g_exiting || !queue_loaded ||
+	if((pending_added_urls.empty() && !check_queue_end && !local_jobs && !reap_downloads) || g_exiting || !queue_loaded ||
 		queue_autostart_pending || queue_menu_open || thr_queue_remove.joinable() || thr_menu_start_stop.joinable())
 		return;
 
@@ -2709,10 +2713,16 @@ void GUI::process_added_downloads()
 	// UI thread while workers are idle, without waiting for one to release the UI.
 	std::unique_lock access {queue_access::mutex, std::try_to_lock};
 	if(!access.owns_lock()) return;
+	if(reap_downloads.exchange(false))
+		for(auto &entry : bottoms)
+		{
+			auto &bot = *entry.second;
+			if(!bot.local_file && !bot.started && !queue_download::reap(bot.dl_thread)) reap_downloads = true;
+		}
 	if(local_jobs) local_tick();
 	unsigned active = 0;
 	for(const auto &entry : bottoms)
-		if(entry.second->started) ++active;
+		if(entry.second->uses_slot()) ++active;
 
 	for(auto it = pending_added_urls.begin(); it != pending_added_urls.end();)
 	{
@@ -2733,7 +2743,7 @@ void GUI::process_added_downloads()
 		auto url = *it;
 		it = pending_added_urls.erase(it);
 		if(bottom.vidinfo.empty() && bottom.playlist_info.empty()) continue;
-		if(process_queue_item(url, true)) ++active;
+		if(process_queue_item(url, queue_action::on_add)) ++active;
 	}
 	if(!local_jobs && pending_added_urls.empty() && check_queue_end.exchange(false) && !active && !active_downloads)
 	{
@@ -2787,12 +2797,12 @@ unsigned GUI::start_next_urls(std::wstring current_url)
 		auto items_currently_downloading {0};
 
 		for(const auto &bottom : bottoms)
-			if(bottom.second->started)
+			if(bottom.second->uses_slot())
 				++items_currently_downloading;
 
 		if(items_currently_downloading < conf.max_concurrent_downloads && lbq.item_count())
 		{
-			std::vector<drawerbase::listbox::index_pair> preceding_startables;
+			std::vector<index_pair> preceding_startables;
 			auto current_item {lbq.item_from_value(current_url)};
 			auto current_pos {current_item != lbq.empty_item ? current_item.pos() : index_pair{}};
 			for(size_t cat {0}; cat < lbq.size_categ() && items_currently_downloading < conf.max_concurrent_downloads; cat++)
@@ -2813,7 +2823,7 @@ unsigned GUI::start_next_urls(std::wstring current_url)
 						}
 						else if(pos.cat == current_pos.cat && pos.item > current_pos.item || pos.cat > current_pos.cat)
 						{
-							process_queue_item(item.value<lbqval_t>());
+							if(!process_queue_item(item.value<lbqval_t>(), queue_action::start)) continue;
 							urls_started++;
 							if(++items_currently_downloading >= conf.max_concurrent_downloads)
 								break;
@@ -2824,7 +2834,7 @@ unsigned GUI::start_next_urls(std::wstring current_url)
 			if(items_currently_downloading < conf.max_concurrent_downloads)
 				for(auto &pos : preceding_startables)
 				{
-					process_queue_item(lbq.at(pos).value<lbqval_t>());
+					if(!process_queue_item(lbq.at(pos).value<lbqval_t>(), queue_action::start)) continue;
 					urls_started++;
 					if(++items_currently_downloading >= conf.max_concurrent_downloads)
 						break;
