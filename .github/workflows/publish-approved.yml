@@ -40,7 +40,7 @@ jobs:
           run-id: ${{ inputs.run_id }}
           name: ytdlp-interface-windows-x64
           path: out/tested
-      - name: Confirm identical executable and publish the approved archive
+      - name: Verify the executable and licenses, then publish the approved archive
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.check.outputs.sha }}
@@ -49,11 +49,29 @@ jobs:
         run: |
           set -euo pipefail
           arc=out/archive/ytdlp-interface.7z
+          notices=ytdlp-interface-LICENSES.txt
           test -s "$arc"
           test -s out/tested/ytdlp-interface.exe
-          test "$(7z l -ba -slt "$arc" | grep '^Path = ')" = 'Path = ytdlp-interface.exe'
+          test -s "out/tested/$notices"
+          diff -u <(printf 'Path = %s\n' "$notices" ytdlp-interface.exe) \
+            <(7z l -ba -slt "$arc" | grep '^Path = ' | LC_ALL=C sort)
           7z x -so "$arc" ytdlp-interface.exe | cmp - out/tested/ytdlp-interface.exe
+          7z x -so "$arc" "$notices" | cmp - "out/tested/$notices"
+          source_url="https://github.com/$GITHUB_REPOSITORY/archive/$SHA.zip"
+          grep -Fxq "$source_url" "out/tested/$notices"
+          grep -Fq "Copyright (c) 2021 ErrorFlynn" "out/tested/$notices"
+          grep -Fq "GNU GENERAL PUBLIC LICENSE" "out/tested/$notices"
           sum=$(sha256sum out/tested/ytdlp-interface.exe | cut -d' ' -f1)
-          printf -- '- Windows x64 executable only. Keep your existing 7z.dll and settings.\n- Commit %s\n- Tested build https://github.com/%s/actions/runs/%s\n- EXE SHA256 %s\n' "$SHA" "$GITHUB_REPOSITORY" "$RUN_ID" "$sum" > out/notes
+          cat > out/notes <<EOF
+          Windows x64. Keep your existing \`7z.dll\` and settings.
+
+          The executable includes bit7z and is distributed under GPL-2.0-or-later.
+          See \`$notices\` in the archive for the full terms and upstream MIT notice.
+
+          - [Source and build scripts]($source_url) including library sources in \`ytdlp-interface dependencies.7z\`
+          - Commit $SHA
+          - [Tested build](https://github.com/$GITHUB_REPOSITORY/actions/runs/$RUN_ID)
+          - EXE SHA256 \`$sum\`
+          EOF
           git push --atomic origin "$SHA:refs/heads/custom" "$SHA:refs/tags/$TAG"
           gh release create "$TAG" "$arc" --verify-tag --title "ytdlp-interface $TAG (fakkuyuu fork)" --notes-file out/notes
