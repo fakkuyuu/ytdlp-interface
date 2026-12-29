@@ -1,5 +1,6 @@
 #pragma once
 #include "queue_channel.hpp"
+#include "live_platform.hpp"
 #include "live_archive.hpp"
 #include "live_diagnostics.hpp"
 #include <algorithm>
@@ -16,9 +17,13 @@ namespace live_watch
 			"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") == id.npos;
 	}
 
+	inline bool valid_stream_id(std::string_view id)
+	{
+		return valid_id(id) || !live_platform::key_channel(id).empty();
+	}
 	inline std::string video_url(const std::string &id)
 	{
-		return valid_id(id) ? "https://www.youtube.com/watch?v=" + id : "";
+		return valid_id(id) ? "https://www.youtube.com/watch?v=" + id : live_platform::key_channel(id);
 	}
 
 	// Existing queue rows can also have a timestamp or a shortened YouTube URL.
@@ -73,7 +78,7 @@ namespace live_watch
 
 		void begin(recording entry)
 		{
-			if(!valid_id(entry.id)) return;
+			if(!valid_stream_id(entry.id)) return;
 			// One visible entry per broadcast, even after a retry or interruption.
 			std::erase_if(items, [&](const auto &old) { return old.id == entry.id; });
 			items.push_back(std::move(entry));
@@ -118,7 +123,7 @@ namespace live_watch
 			{
 				if(!value.is_string()) continue;
 				const auto &id = value.get_ref<const std::string &>();
-				if(valid_id(id) && known.insert(id).second)
+				if(valid_stream_id(id) && known.insert(id).second)
 					items.push_back({id, {}, {}, {}, "Saved (ID)", {}, {}});
 			}
 			if(!items.empty()) changed();
@@ -157,10 +162,14 @@ namespace live_watch
 				}
 				recording r {item.at("id"), item.at("started"), item.at("channel"), item.at("title"),
 					item.at("status"), item.at("folder"), item.at("file")};
-				if(!valid_id(r.id) || !known.insert(r.id).second) return;
+				if(!valid_stream_id(r.id) || !known.insert(r.id).second) return;
 				// Older rows have no channel URL. Never infer one from a display name.
 				if(auto url = item.find("channel_url"); url != item.end() && url->is_string())
-					r.channel_url = queue_channel::web_link(url->get_ref<const std::string &>(), true);
+					{
+					const auto &raw = url->get_ref<const std::string &>();
+					r.channel_url = live_platform::channel_url(raw);
+					if(r.channel_url.empty()) r.channel_url = queue_channel::web_link(raw, true);
+				}
 				if(auto note = item.find("note"); note != item.end() && note->is_string())
 					r.note = note->get<std::string>();
 				if(auto d = item.find("recording_details"); d != item.end() && d->is_string())

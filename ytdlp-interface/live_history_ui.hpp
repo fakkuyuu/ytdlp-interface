@@ -100,14 +100,15 @@ namespace live_watch
 			{
 				if(what == action::channel)
 				{
-					auto url = queue_channel::web_link(r.channel_url, true);
+					auto url = live_platform::channel_url(r.channel_url);
+					if(url.empty()) url = queue_channel::web_link(r.channel_url, true);
 					if(!url.empty()) targets.insert(wide(url));
 					else ++failed;
 					continue;
 				}
 				if(what == action::video)
 				{
-					if(valid_id(r.id)) targets.insert(wide(r.url()));
+					if(valid_stream_id(r.id)) targets.insert(wide(r.url()));
 					continue;
 				}
 				try

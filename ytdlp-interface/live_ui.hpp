@@ -191,9 +191,9 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 	}
 
 	themed_form fm {nullptr, *this, {}, nana::appear::decorate<nana::appear::sizable>{}};
-	fm.caption("Live watch - YouTube");
+	fm.caption("Live watch - YouTube / Twitch / Kick");
 	fm.bgcolor(theme::fmbg);
-	fm.center(982, 636);
+	fm.center(982, 670);
 	fm.div(R"(vert margin=16
 		<live_tabs weight=28><weight=10>
 		<watchpage vert
@@ -205,7 +205,8 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 		<weight=8><weight=26 <folderlabel weight=90><folder><weight=10><browse weight=90><weight=8><openbtn weight=85>>
 		<weight=12><weight=26 <every weight=78><duration weight=60><weight=7><unit weight=62><applybtn weight=75>
 		<weight=14><beginning weight=225><weight=10><cookies>>
-		<weight=12><weight=27 <argscheck weight=150><argsbox><weight=8><usecurrent weight=105><weight=8><saveargs weight=75>>
+		<weight=8><weight=27 <profilelabel weight=90><weight=8><profilebox weight=125><weight=8><overridecheck weight=165>>
+		<weight=8><weight=27 <argscheck weight=150><argsbox><weight=8><usecurrent weight=105><weight=8><saveargs weight=75>>
 		<weight=6><weight=23 <skipsleep weight=172><argsnote>>
 		>
 		<historypage vert
@@ -236,7 +237,7 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 		every {fm, "Check every"}, unit {fm, "seconds"};
 	::widgets::Textbox input {fm}, duration {fm};
 	input.multi_lines(false);
-	input.tooltip("Type a channel URL or @handle, or drag a YouTube channel link anywhere onto Live watch.");
+	input.tooltip("Type a YouTube, Twitch or Kick channel URL, or drag a channel link onto Live watch.");
 	duration.multi_lines(false);
 	duration.caption(std::to_string(watch.cfg.interval));
 	duration.tooltip("15 to 86400 seconds. Click Set to apply.");
@@ -244,11 +245,17 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 		gochannel {fm, "Open channel"}, gostreams {fm, "Open streams"}, govideo {fm, "Open video"},
 		check {fm, "Check now"}, browse {fm, "Change..."}, open {fm, "Open"},
 		apply {fm, "Set"}, closebtn {fm, "Close"};
-	::widgets::cbox beginning {fm, "Try from start, then live edge"}, cookies {fm, "Use cookies for checks"};
+	::widgets::cbox beginning {fm, "YouTube: try from start"}, cookies {fm, "Use cookies for checks"};
 	beginning.check(watch.cfg.from_start);
 	cookies.check(watch.cfg.scan_cookies);
-	beginning.tooltip("If starting at the beginning fails, retry from the current position.");
+	beginning.tooltip("YouTube only. If starting at the beginning fails, retry from the current position. Twitch and Kick record from the live edge.");
 	cookies.tooltip("Use cookies from Settings for channel and archive checks. Recordings already use them.");
+	::widgets::Label profilelabel {fm, "Arguments for"};
+	::widgets::Combox profilebox {fm};
+	::widgets::cbox overridecheck {fm, "Override shared profile"};
+	for(auto name : {"Shared", "YouTube", "Twitch", "Kick"}) profilebox.push_back(name);
+	profilebox.editable(false);
+	profilebox.option(0);
 	::widgets::cbox argscheck {fm, "Custom arguments"}, skipsleep {fm, "Skip sleep options"};
 	::widgets::Combox argsbox {fm};
 	::widgets::Button usecurrent {fm, "Use current"}, saveargs {fm, "Save"};
@@ -263,7 +270,7 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 	argsbox.tooltip("Pick a saved set or type yt-dlp options. Use double quotes for paths with spaces.");
 	usecurrent.tooltip("Copy the main window's current arguments here. Editing this copy will not affect the queue.");
 	skipsleep.tooltip("Ignore sleep interval, request and subtitle delays for recordings, including the sleep preset.");
-	saveargs.tooltip("Save the live-only arguments for all monitored channels.");
+	saveargs.tooltip("Save shared and site-specific live recording arguments.");
 	nana::label folder {fm}, detail {fm}, channelurl {fm}, hint {fm};
 	for(auto label : {&folder, &detail, &channelurl, &hint})
 	{
@@ -298,45 +305,94 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 		live_tick();
 		return true;
 	};
-	auto arg_draft = [&] {
-		return live_watch::live_arguments {argscheck.checked(), skipsleep.checked(), argsbox.caption()};
+	// Keep all edits in a draft while switching profiles. Only Save writes them.
+	auto draft = watch.cfg;
+	size_t profile_index = 0;
+	bool loading_profile = false;
+	auto profiles_dirty = [&] {
+		return draft.custom != watch.cfg.custom || draft.site_custom != watch.cfg.site_custom;
+	};
+	auto controls_to_draft = [&] {
+		if(loading_profile) return;
+		live_watch::live_arguments value {argscheck.checked(), skipsleep.checked(), argsbox.caption()};
+		if(profile_index == 0) draft.custom = value;
+		else if(overridecheck.checked()) draft.site_custom[profile_index - 1] = value;
+		else draft.site_custom[profile_index - 1].reset();
 	};
 	auto show_arg_state = [&] {
-		auto dirty = arg_draft() != watch.cfg.custom;
-		saveargs.enabled(dirty);
-		argsnote.caption(dirty ? "Unsaved changes. Save to apply to the next recording." :
-			argscheck.checked() ? "Saved for new recordings. The start position is controlled above." :
-			"Using Live watch defaults. Channel checks never use custom arguments.");
+		controls_to_draft();
+		saveargs.enabled(profiles_dirty());
+		argsnote.caption(profiles_dirty() ? "Unsaved changes. Save to apply to new recordings." :
+			"Sites inherit Shared unless Override shared profile is checked.");
+	};
+	auto load_profile = [&] {
+		loading_profile = true;
+		const bool overridden = profile_index && draft.site_custom[profile_index - 1].has_value();
+		const auto &value = overridden ? *draft.site_custom[profile_index - 1] : draft.custom;
+		overridecheck.enabled(profile_index != 0);
+		overridecheck.check(overridden);
+		const bool editable = profile_index == 0 || overridden;
+		argscheck.enabled(editable); skipsleep.enabled(editable); argsbox.enabled(editable); usecurrent.enabled(editable);
+		argscheck.check(value.enabled);
+		skipsleep.check(value.skip_sleep);
+		argsbox.caption(value.text);
+		loading_profile = false;
+		saveargs.enabled(profiles_dirty());
+		argsnote.caption(profiles_dirty() ? "Unsaved changes. Save to apply to new recordings." :
+			"Sites inherit Shared unless Override shared profile is checked.");
 	};
 	auto save_options = [&]() -> bool {
+		controls_to_draft();
+		if(!profiles_dirty()) return true;
 		auto next = watch.cfg;
-		next.custom = arg_draft();
-		if(next.custom == watch.cfg.custom) return true;
-		try { (void)next.custom.options(); }
+		next.custom = draft.custom;
+		next.site_custom = draft.site_custom;
+		try
+		{
+			(void)next.custom.options();
+			for(const auto &value : next.site_custom) if(value) (void)value->options();
+		}
 		catch(const std::invalid_argument &e) { warn(live_watch::wide(e.what()).c_str()); return false; }
 		if(!save(std::move(next))) return false;
 		show_arg_state();
 		return true;
 	};
-	argscheck.events().checked(show_arg_state);
-	skipsleep.events().checked(show_arg_state);
+	profilebox.events().selected([&] {
+		if(loading_profile) return;
+		controls_to_draft();
+		const auto index = profilebox.option();
+		if(index < 4) profile_index = index;
+		load_profile();
+	});
+	overridecheck.events().checked([&] {
+		if(loading_profile || !profile_index) return;
+		auto &value = draft.site_custom[profile_index - 1];
+		if(overridecheck.checked()) { if(!value) value = draft.custom; }
+		else value.reset();
+		load_profile();
+	});
+	auto changed = [&] { if(!loading_profile) show_arg_state(); };
+	argscheck.events().checked(changed);
+	skipsleep.events().checked(changed);
 	argsbox.events().selected([&] {
+		if(loading_profile) return;
 		argscheck.check(!argsbox.caption().empty());
-		show_arg_state();
+		changed();
 	});
 	argsbox.events().text_changed([&] {
-		if(argsbox.caption() != watch.cfg.custom.text) argscheck.check(!argsbox.caption().empty());
-		show_arg_state();
+		if(loading_profile) return;
+		argscheck.check(!argsbox.caption().empty());
+		changed();
 	});
 	usecurrent.events().click([&] {
 		auto text = com_args.caption();
 		if(text.empty()) { warn(L"The Custom arguments field in the main window is empty."); return; }
 		argsbox.caption(text);
 		argscheck.check(true);
-		show_arg_state();
+		changed();
 	});
 	saveargs.events().click([&] { save_options(); });
-	show_arg_state();
+	load_profile();
 	auto selected = [&]() -> size_t {
 		auto sel = list.selected();
 		return sel.empty() ? SIZE_MAX : sel.front().item;
@@ -361,12 +417,12 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 		if(govideo.caption() != text) govideo.caption(text);
 	};
 	gochannel.tooltip("Open the selected channel in your browser. You can also double-click the row.");
-	gostreams.tooltip("Show this channel's live, upcoming and past streams on YouTube.");
+	gostreams.tooltip("Open the channel's streams page, or its channel page on Twitch and Kick.");
 	govideo.tooltip("Open the current recording or the last watched video, even if saving failed.");
 	gochannel.events().click([&] { open_link(selected_link()); });
 	gostreams.events().click([&] {
 		auto url = selected_link();
-		if(!url.empty()) open_link(url + "/streams");
+		if(!url.empty()) open_link(live_platform::of(url) == live_platform::site::youtube ? url + "/streams" : url);
 	});
 	govideo.events().click([&] { open_link(watch.video_link(selected_link())); });
 	list.events().selected([&] { update_links(); });
@@ -406,7 +462,7 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 		{
 			channelurl.caption("");
 			detail.tooltip("");
-			detail.caption(channels.empty() ? "Add a YouTube channel to start monitoring." : "Select a channel for details.");
+			detail.caption(channels.empty() ? "Add a YouTube, Twitch or Kick channel to start monitoring." : "Select a channel for details.");
 		}
 		for(size_t i = 0; i < channels.size(); ++i)
 		{
@@ -423,8 +479,7 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 			if(info.empty()) info = !s.check_detail.empty() ? s.check_detail : c.enabled ? "Waiting for a live stream" : "";
 			if(i == pos)
 			{
-				auto label = c.url.substr(c.url.find(".com/") + 5);
-				channelurl.caption("https://www.youtube.com/" + live_watch::display_handle(label));
+				channelurl.caption(c.url);
 				channelurl.tooltip(c.url);
 				const auto description = s.check_detail.empty() || info == s.check_detail ? info :
 					s.check_detail + "\n" + info;
@@ -435,7 +490,7 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 				}
 			}
 			auto item = list.at(0).at(i);
-			const auto name = live_watch::display_handle(s.name.empty() ? c.url.substr(c.url.find(".com/") + 5) : s.name);
+			const auto name = live_watch::display_handle(s.name.empty() ? c.url.substr(c.url.find_last_of("/") + 1) : s.name);
 			std::array<std::string, 4> cells {name, mode, s.checked, info};
 			for(size_t col = 0; col < cells.size(); ++col)
 				if(item.text(col) != cells[col]) item.text(col, cells[col]);
@@ -465,7 +520,7 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 						refresh();
 						return true;
 					}
-			warn(L"Enter a YouTube channel URL or @handle that is not already in the list.");
+			warn(L"Enter a YouTube, Twitch or Kick channel URL that is not already in the list.");
 			return false;
 		}
 		if(!save(std::move(next))) return false;
@@ -559,6 +614,9 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 	fm["applybtn"] << apply;
 	fm["beginning"] << beginning;
 	fm["cookies"] << cookies;
+	fm["profilelabel"] << profilelabel;
+	fm["profilebox"] << profilebox;
+	fm["overridecheck"] << overridecheck;
 	fm["argscheck"] << argscheck;
 	fm["argsbox"] << argsbox;
 	fm["usecurrent"] << usecurrent;
@@ -597,7 +655,7 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 	});
 	if(!attached) hint.caption("Drag and drop unavailable. Paste a channel URL above and click Add.");
 	fm.events().unload([&](const nana::arg_unload &arg) {
-		if(arg_draft() != watch.cfg.custom)
+		if((controls_to_draft(), profiles_dirty()))
 		{
 			auto choice = MessageBoxW(owner, L"Save changes to the live recording arguments?",
 				L"Live watch", MB_YESNOCANCEL | MB_ICONQUESTION);

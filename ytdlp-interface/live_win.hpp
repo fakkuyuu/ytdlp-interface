@@ -128,11 +128,11 @@ namespace live_watch
 				if(line.starts_with("LW_ARCHIVE:") && line.size() <= 128) out.archive_line = line;
 				if(line.find("live_status=post_live") != line.npos) out.processing = true;
 			}
-			else if(req.scan() && line.front() == '{') out.parse_entry(line);
+			else if(req.scan() && line.front() == '{') out.parse_entry(line, req.url);
 			else if(!req.scan())
 			{
-				if(line == "LW_OPEN:" + req.video.id) state->opened = true;
-				if(line == "LW_SAVED:" + req.video.id) out.saved = true;
+				if(line == "LW_OPEN:" + live_platform::native_id(req.video.id)) state->opened = true;
+				if(line == "LW_SAVED:" + live_platform::native_id(req.video.id)) out.saved = true;
 				if(line.starts_with("LW_")) out.parse_output(line);
 				if(line.starts_with("LW_BYTES:"))
 				{

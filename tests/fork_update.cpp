@@ -9,6 +9,7 @@
 #include "live_diagnostics.hpp"
 #include "exit_confirmation.hpp"
 #include "live_fallback.hpp"
+#include "platform_watch.hpp"
 #include "download_progress.hpp"
 #include "local_encode.hpp"
 #include "queue_archive.hpp"
@@ -111,6 +112,7 @@ LW_FILE:"D:\\Custom path\\test.mkv"
 	test_live_archive();
 	test_format_preview();
 	test_live_watch();
+	test_platform_watch();
 	using namespace fork_update;
 	test_youtube_ad();
 	test_queue_channel();

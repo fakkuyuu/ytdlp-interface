@@ -3,6 +3,7 @@
 #include "live_arguments.hpp"
 #include "live_history.hpp"
 #include <atomic>
+#include <array>
 #include <chrono>
 #include <charconv>
 #include <filesystem>
@@ -29,6 +30,7 @@ namespace live_watch
 		auto first = input.find_first_not_of(" \r\n\t");
 		if(first == input.npos || input.size() > 2048) return {};
 		input = input.substr(first, input.find_last_not_of(" \r\n\t") - first + 1);
+		if(auto link = live_platform::channel_url(input); !link.empty()) return link;
 		if(input.starts_with("@")) input = "https://www.youtube.com/" + input;
 		else if(input.starts_with("UC") && input.size() == 24) input = "https://www.youtube.com/channel/" + input;
 		else if(input.starts_with("www.youtube.com/") || input.starts_with("youtube.com/")) input = "https://" + input;
@@ -57,6 +59,13 @@ namespace live_watch
 		int interval = 60;
 		bool from_start = true, scan_cookies = false;
 		live_arguments custom;
+		// Missing site profiles inherit the shared custom arguments.
+		std::array<std::optional<live_arguments>, 3> site_custom {};
+		const live_arguments &profile_for(std::string_view url) const
+		{
+			const auto &override = site_custom[static_cast<size_t>(live_platform::of(url))];
+			return override ? *override : custom;
+		}
 
 		bool add(const std::string &input)
 		{
@@ -74,8 +83,13 @@ namespace live_watch
 		{
 			json a = json::array();
 			for(auto &c : channels) a.push_back({{"url", c.url}, {"enabled", c.enabled}});
+			json profiles = json::object();
+			const char *names[] = {"youtube", "twitch", "kick"};
+			for(size_t i = 0; i < site_custom.size(); ++i)
+				if(site_custom[i]) profiles[names[i]] = site_custom[i]->encode();
 			return {{"channels", a}, {"interval", interval}, {"folder", folder},
-				{"from_start", from_start}, {"scan_cookies", scan_cookies}, {"custom", custom.encode()}};
+				{"from_start", from_start}, {"scan_cookies", scan_cookies}, {"custom", custom.encode()},
+				{"site_custom", profiles}};
 		}
 		static settings decode(const json &data)
 		{
@@ -84,6 +98,13 @@ namespace live_watch
 			cfg.from_start = data.at("from_start").get<bool>();
 			cfg.scan_cookies = data.value("scan_cookies", false);
 			if(data.contains("custom")) cfg.custom = live_arguments::decode(data.at("custom"));
+			if(data.contains("site_custom") && data.at("site_custom").is_object())
+			{
+				const char *names[] = {"youtube", "twitch", "kick"};
+				for(size_t i = 0; i < cfg.site_custom.size(); ++i)
+					if(data.at("site_custom").contains(names[i]))
+						cfg.site_custom[i] = live_arguments::decode(data.at("site_custom").at(names[i]));
+			}
 			cfg.folder = data.at("folder").get<std::string>();
 			if(!interval_value(std::to_string(cfg.interval)) || !data.at("channels").is_array() ||
 				cfg.folder.empty() || cfg.folder.find('\0') != std::string::npos) throw std::invalid_argument("Live settings");
@@ -140,7 +161,7 @@ namespace live_watch
 			read("LW_TITLE:", recorded_title);
 		}
 
-		void parse_entry(const std::string &line)
+		void parse_entry(const std::string &line, const std::string &channel = {})
 		{
 			auto entry = json::parse(line, nullptr, false);
 			if(!entry.is_object()) return;
@@ -148,8 +169,10 @@ namespace live_watch
 				auto it = entry.find(key);
 				return it != entry.end() && it->is_string() ? it->get<std::string>() : std::string{};
 			};
-			const auto id = field("id");
-			if(!valid_id(id)) return;
+			auto id = field("id");
+			if(live_platform::of(channel) != live_platform::site::youtube)
+				id = live_platform::key(channel, id);
+			if(!valid_stream_id(id)) return;
 			++entries;
 			if(channel_name.empty()) channel_name = field("channel");
 			if(channel_name.empty()) channel_name = field("uploader");
@@ -199,7 +222,9 @@ namespace live_watch
 			if(scan()) a.push_back("--no-warnings");
 			if(direct_live && (!scan() || archive())) throw std::invalid_argument("Invalid live probe");
 			if(archive() && (!scan() || archive_url(archive_id).empty())) throw std::invalid_argument("Archive video ID");
-			auto extra = scan() ? std::vector<std::string>{} : (profile ? *profile : cfg.custom).options();
+			const auto live_filter = valid_stream_id(video.id) && !valid_id(video.id) ?
+				"live_status=is_live & id = '" + live_platform::native_id(video.id) + "'" : "live_status=is_live";
+			auto extra = scan() ? std::vector<std::string>{} : (profile ? *profile : cfg.profile_for(url)).options(live_filter);
 			auto specified = [&](std::string_view key) {
 				return std::any_of(extra.begin(), extra.end(), [key](const auto &arg) {
 					return arg == key || (arg.starts_with(key) && arg.size() > key.size() && arg[key.size()] == '=');
@@ -217,6 +242,12 @@ namespace live_watch
 				if(bin.quickjs) a.insert(a.end(), {"--js-runtimes", "quickjs"});
 				a.insert(a.end(), {"--encoding", "utf-8", "--no-playlist", "--simulate", "--skip-download",
 					"--print", "LW_ARCHIVE:%(id)s|%(live_status)s|%(availability)s", "--", archive_url(archive_id)});
+				return a;
+			}
+			if(scan() && !archive() && live_platform::of(url) != live_platform::site::youtube)
+			{
+				a.insert(a.end(), {"--encoding", "utf-8", "--no-playlist", "--simulate",
+					"--skip-download", "--print", "%(.{id,title,channel,uploader,live_status,is_live})j", "--", url});
 				return a;
 			}
 			if(direct_live)
@@ -242,10 +273,10 @@ namespace live_watch
 				"--merge-output-format", "mkv", "--windows-filenames",
 				"--paths", cfg.folder, "--output",
 				"%(channel,uploader|Channel).48s [%(channel_id,uploader_id,id)s]/%(title).120B [%(id)s] %(epoch)s.%(ext)s"});
-			if(!specified("--match-filters")) a.insert(a.end(), {"--match-filters", "live_status=is_live"});
+			if(!specified("--match-filters")) a.insert(a.end(), {"--match-filters", live_filter});
 			a.insert(a.end(), extra.begin(), extra.end());
 			a.insert(a.end(), {"--no-playlist", "--no-simulate", "--no-overwrites",
-				from_start ? "--live-from-start" : "--no-live-from-start",
+				from_start && valid_id(video.id) ? "--live-from-start" : "--no-live-from-start",
 				"--encoding", "utf-8", "--newline", "--progress",
 				"--progress-template", "download:LW_BYTES:%(progress.downloaded_bytes)s",
 				"--print", "before_dl:LW_OPEN:%(id)s", "--print", "before_dl:LW_CHANNEL:%(channel)j",
@@ -428,7 +459,7 @@ namespace live_watch
 		void restore_saved(const json &ids)
 		{
 			if(ids.is_array()) for(auto &id : ids)
-				if(id.is_string() && valid_id(id.get<std::string>())) saved.push_back(id.get<std::string>());
+				if(id.is_string() && valid_stream_id(id.get<std::string>())) saved.push_back(id.get<std::string>());
 		}
 		json history() const { return saved; }
 		bool seen(const std::string &id) const
@@ -527,6 +558,25 @@ namespace live_watch
 				};
 				if(r.scan())
 				{
+					if(live_platform::of(r.url) != live_platform::site::youtube)
+					{
+						row.checked = stamp;
+						if(!out.channel_name.empty()) row.name = out.channel_name;
+						const bool offline = !out.ok && out.error.find("not currently live") != std::string::npos;
+						row.error = !out.ok && !offline;
+						row.check_detail = row.error ? "Check failed: " + out.error :
+							(out.live.empty() ? "Not live" : "Live stream found");
+						if(row.error) continue;
+						for(auto &v : out.live)
+						{
+							if(seen(v.id)) continue;
+							start({r.url, v, false, cfg.profile_for(r.url)}, launch);
+							log.begin({v.id, date_time.empty() ? stamp : date_time,
+								display_handle(row.name.empty() ? r.url.substr(r.url.find_last_of("/") + 1) : row.name),
+								v.title, "Recording", cfg.folder, {}, r.url, {}});
+						}
+						continue;
+					}
 					row.checked = stamp;
 					if(!out.channel_name.empty()) row.name = out.channel_name;
 					// Replace the completed /streams job in its existing scan slot.
@@ -570,9 +620,9 @@ namespace live_watch
 					for(auto &v : out.live)
 					{
 						if(seen(v.id)) continue;
-						start({r.url, v, cfg.from_start && !current_only.contains(v.id), cfg.custom}, launch);
+						start({r.url, v, cfg.from_start && !current_only.contains(v.id), cfg.profile_for(r.url)}, launch);
 						log.begin({v.id, date_time.empty() ? stamp : date_time,
-							display_handle(row.name.empty() ? r.url.substr(r.url.find(".com/") + 5) : row.name),
+							display_handle(row.name.empty() ? r.url.substr(r.url.find_last_of("/") + 1) : row.name),
 							v.title, "Recording", cfg.folder, {}, r.url, {}});
 						// activity() supplies the current title while recording.
 					}

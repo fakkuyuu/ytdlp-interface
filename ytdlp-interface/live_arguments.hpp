@@ -68,7 +68,7 @@ namespace live_watch
 			return {data.value("enabled",false), data.value("skip_sleep",true), data.value("text","")};
 		}
 
-		std::vector<std::string> options() const
+		std::vector<std::string> options(const std::string &live_filter = "live_status=is_live") const
 		{
 			if(!enabled) return {};
 			auto words = split_options(text);
@@ -110,12 +110,12 @@ namespace live_watch
 						throw std::invalid_argument("Missing match filter.");
 					auto filter = eq == word.npos ? words[++i] : word.substr(eq+1);
 					if(filter.empty() || filter == "-") throw std::invalid_argument("Enter a non-interactive match filter.");
-					out.insert(out.end(), {"--match-filters", "live_status=is_live & " + filter});
+					out.insert(out.end(), {"--match-filters", live_filter + " & " + filter});
 					continue;
 				}
 				if(key == "--no-match-filters" || key == "--no-match-filter")
 				{
-					out.insert(out.end(), {"--no-match-filters", "--match-filters", "live_status=is_live"});
+					out.insert(out.end(), {"--no-match-filters", "--match-filters", live_filter});
 					continue;
 				}
 				out.push_back(word);
