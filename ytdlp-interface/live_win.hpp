@@ -1,5 +1,6 @@
 #pragma once
 #include "live_watch.hpp"
+#include "util.hpp"
 #include <windows.h>
 #include <mutex>
 #include <filesystem>
@@ -49,14 +50,8 @@ namespace live_watch
 
 	inline void interrupt(DWORD pid)
 	{
-		// Each child has a private hidden console. Never broadcast to the
-		// interface's own terminal, or to a different download's console.
-		static std::mutex console;
-		std::lock_guard lock(console);
-		if(!AttachConsole(pid)) return;
-		SetConsoleCtrlHandler(nullptr, TRUE);
-		GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
-		FreeConsole();
+		// Share the same process-wide console-attachment lock as media STOP.
+		(void)util::send_ctrl_c(pid);
 	}
 
 	inline result run(const request &req, const std::vector<std::string> &args, const token &state)
