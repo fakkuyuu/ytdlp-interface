@@ -50,6 +50,11 @@ jobs:
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 tests\queue_save_unchanged.cpp /Fe:queue-save-test.exe && queue-save-test.exe queue-save-test-data"
+      - name: Verify malformed URL input is rejected before queue workers start
+        shell: pwsh
+        run: |
+          $vs = & "\${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "call \`"$vs\VC\Auxiliary\Build\vcvars64.bat\`" && cl /nologo /EHsc /std:c++20 /utf-8 tests\url_input.cpp /Fe:url-input-test.exe && url-input-test.exe"
       - name: Package only the tested executable
         shell: pwsh
         run: |
