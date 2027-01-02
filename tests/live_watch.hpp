@@ -1,6 +1,7 @@
 #pragma once
 #include "../ytdlp-interface/live_watch.hpp"
 #include <cassert>
+#include <fstream>
 #include "live_arguments_fixture.hpp"
 #include "live_drop.hpp"
 #ifdef _WIN32
@@ -53,6 +54,29 @@ inline void test_live_history()
 	output.file = "tests/does-not-exist.mkv";
 	output.inspect_file();
 	assert(output.file_bytes == 0);
+
+	// A user STOP may bypass yt-dlp's normal final rename. Recover the
+	// aggregate chat JSONL written before interruption as a partial sidecar.
+	auto partial_path = std::filesystem::temp_directory_path() / "ytdlp-interface-live-chat-stop-test.live_chat.json";
+	auto partial_temp = partial_path;
+	partial_temp += ".part";
+	std::error_code cleanup_error;
+	std::filesystem::remove(partial_path, cleanup_error);
+	cleanup_error.clear();
+	std::filesystem::remove(partial_temp, cleanup_error);
+	{
+		std::ofstream partial_stream(partial_temp, std::ios::binary);
+		assert(partial_stream);
+		partial_stream << "{\\\"partial\\\":true}\\n";
+	}
+	const auto partial_utf8 = partial_path.u8string();
+	result recovered;
+	recovered.file.assign(reinterpret_cast<const char *>(partial_utf8.data()), partial_utf8.size());
+	recovered.inspect_file(true);
+	assert(recovered.partial_file && recovered.file_bytes > 0);
+	assert(std::filesystem::is_regular_file(partial_path));
+	assert(!std::filesystem::exists(partial_temp));
+	std::filesystem::remove(partial_path, cleanup_error);
 
 	auto legacy = restored.encode();
 	legacy.at(0).erase("channel_url");

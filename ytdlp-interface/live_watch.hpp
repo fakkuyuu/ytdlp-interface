@@ -110,7 +110,7 @@ namespace live_watch
 
 		// Check the final media file on the worker, never on the GUI timer.
 		// after_move by itself cannot tell us that the target is still there.
-		void inspect_file(bool allow_partial = false)
+		void inspect_file(bool salvage_partial = false)
 		{
 			file_bytes = 0;
 			partial_file = false;
@@ -118,24 +118,35 @@ namespace live_watch
 			try
 			{
 				std::error_code ec;
-				auto path = std::filesystem::path(std::u8string(file.begin(), file.end()));
-				if(!std::filesystem::is_regular_file(path, ec) && allow_partial)
+				const auto final_path = std::filesystem::path(std::u8string(file.begin(), file.end()));
+				if(std::filesystem::is_regular_file(final_path, ec))
 				{
-					ec.clear();
-					auto partial = path;
-					partial += ".part";
-					if(std::filesystem::is_regular_file(partial, ec))
-					{
-						const auto encoded = partial.u8string();
-						file.assign(reinterpret_cast<const char *>(encoded.data()), encoded.size());
-						path = std::move(partial);
-						partial_file = true;
-					}
+					const auto size = std::filesystem::file_size(final_path, ec);
+					if(!ec) file_bytes = size;
+					if(file_bytes || !salvage_partial) return;
 				}
+				if(!salvage_partial) return;
+
 				ec.clear();
-				if(!std::filesystem::is_regular_file(path, ec)) return;
-				const auto size = std::filesystem::file_size(path, ec);
-				if(!ec) file_bytes = size;
+				auto partial_path = final_path;
+				partial_path += ".part";
+				if(!std::filesystem::is_regular_file(partial_path, ec)) return;
+				const auto size = std::filesystem::file_size(partial_path, ec);
+				if(ec || !size) return;
+
+				// The live-chat downloader writes processed JSONL records to this
+				// aggregate .part file as each fragment is parsed. Preserve those
+				// records under the expected sidecar name if STOP interrupts yt-dlp
+				// before its normal final rename.
+				ec.clear();
+				std::filesystem::rename(partial_path, final_path, ec);
+				partial_file = true;
+				file_bytes = size;
+				if(ec)
+				{
+					const auto encoded = partial_path.u8string();
+					file.assign(reinterpret_cast<const char *>(encoded.data()), encoded.size());
+				}
 			}
 			catch(const std::exception &) {}
 		}

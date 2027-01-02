@@ -110,7 +110,7 @@ void GUI::tick_live_chat()
 		if(out.file_bytes)
 		{
 			if(out.partial_file)
-				message += "An unfinished .part file remains: ";
+				message += "Partial chat data saved: ";
 			else if(out.ok)
 				message += "Chat file saved: ";
 			else

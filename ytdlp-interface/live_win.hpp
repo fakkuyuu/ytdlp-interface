@@ -180,11 +180,15 @@ namespace live_watch
 				out.error = timeout ? "Recording startup timed out" : "Stopped";
 				interrupt(pi.dwProcessId);
 			}
-			if(stopping && now - *stopping > seconds(req.chat() ? 25 : 8))
+			if(stopping && now - *stopping > seconds(8))
 			{
 				if(req.chat())
 				{
-					out.error = "Chat stop timed out before yt-dlp finalized the file";
+					// Do not let an unresponsive chat process hold shutdown open.
+					// Wait for termination before inspecting or renaming its .part file.
+					TerminateProcess(pi.hProcess, ERROR_CANCELLED);
+					WaitForSingleObject(pi.hProcess, 2000);
+					out.error = "Chat process did not stop cleanly; recovered available partial chat data";
 					out.inspect_file(true);
 				}
 				return out;
