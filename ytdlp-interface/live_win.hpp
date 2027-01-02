@@ -168,7 +168,7 @@ namespace live_watch
 				if(GetExitCodeProcess(pi.hProcess, &exit_code)) out.trace.exit_code = exit_code;
 				out.ok = !stopping && !state->stop && exit_code == 0;
 				if(!out.ok && out.error.empty()) out.error = "yt-dlp exit " + std::to_string(exit_code);
-				if(!req.scan()) out.inspect_file(req.chat());
+				if(!req.scan()) out.inspect_file(req.chat(), req.chat() && out.ok);
 				return out;
 			}
 			auto now = clock_type::now();
