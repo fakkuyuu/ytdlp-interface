@@ -692,6 +692,7 @@ void settings_t::to_json(nlohmann::json &j) const
 	j["cbtheme"] = cbtheme;
 	j["contrast"] = contrast;
 	j["cbargs"] = cbargs;
+	j["cb_live_chat"] = cb_live_chat;
 	j["kwhilite"] = kwhilite;
 	j["argsets"] = argsets;
 	j["output_template"] = to_utf8(output_template);
@@ -782,6 +783,7 @@ void settings_t::from_json(const nlohmann::json &j)
 {
 	start_downloads_on_add = j.value("start_downloads_on_add", false);
 	add_ad_on_focus = j.value("add_ad_on_focus", false);
+	cb_live_chat = j.value("cb_live_chat", false);
 	using nana::to_wstring;
 
 	if(j.contains("queue_appearance")) j.at("queue_appearance").get_to(queue_colors);

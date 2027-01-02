@@ -124,7 +124,7 @@ struct settings_t
 		max_data_threads {4}, ytdlp_update_channel {1}, esckey_action {2};
 	std::chrono::milliseconds max_proc_dur {3000};
 	bool cbsubs {false}, cbthumb {false}, cbtime {true}, cbkeyframes {false}, cbmp3 {false},
-		cbargs {false}, kwhilite {true}, pref_fps {false}, cb_lengthyproc {true}, common_dl_options {true}, cb_autostart {true},
+		cb_live_chat {false}, cbargs {false}, kwhilite {true}, pref_fps {false}, cb_lengthyproc {true}, common_dl_options {true}, cb_autostart {true},
 		cb_queue_autostart {false}, gpopt_hidden {false}, open_dialog_origin {true}, cb_zeropadding {true}, cb_playlist_folder {true},
 		zoomed {false}, get_releases_at_startup {false}, col_eta {false}, col_format {false}, col_format_note {true}, col_ext {true}, col_fsize {false},
 		json_hide_null {false}, col_site_icon {true}, col_site_text {false}, audio_multistreams {false},

@@ -30,7 +30,7 @@ const bool X64 {INTPTR_MAX == INT64_MAX}, win7 {util::is_win7()};
 const std::string ytdlp_fname {X64 ? (win7 ? "yt-dlp_win7.exe" : "yt-dlp.exe") : (win7 ? "yt-dlp_x86_win7.exe" : "yt-dlp_x86.exe")};
 
 
-namespace live_watch { class monitor; class archive_checks; struct tools; }
+namespace live_watch { class monitor; class archive_checks; class chat_manager; struct tools; }
 namespace local_encode { struct state; }
 
 class GUI : public themed_form, IDropTarget
@@ -288,7 +288,7 @@ private:
 	widgets::Combox com_rate {gpopt}, com_args {gpopt}, com_chap {gpopt};
 	widgets::cbox cbkeyframes {gpopt, "Force keyframes at cuts"}, cbmp3 {gpopt, "Convert audio to MP3"}, 
 		cbsubs {gpopt, "Embed subtitles"}, cbthumb {gpopt, "Embed thumbnail"}, 
-		cbtime {gpopt, "File modification time = time of writing"}, cbargs {gpopt, "Custom arguments:"};
+		cbtime {gpopt, "File modification time = time of writing"}, cb_live_chat {gpopt, "Download live chat"}, cbargs {gpopt, "Custom arguments:"};
 	widgets::Expcol expcol {*this};
 
 	void show_btncopy(bool show);
@@ -322,6 +322,10 @@ private:
 	bool updater_check_paths(bool ffmpeg_only);
 	std::shared_ptr<live_watch::monitor> live;
 	std::shared_ptr<live_watch::archive_checks> queue_checks;
+	std::shared_ptr<live_watch::chat_manager> live_chats;
+	void start_live_chat(const std::string &id, const std::string &title, const std::string &folder, const std::string &output_template);
+	void stop_live_chat(const std::string &id);
+	void tick_live_chat();
 	live_watch::tools watch_tools(bool quickjs) const;
 	void queue_archive_tick();
 	std::atomic_bool live_enabled {false};

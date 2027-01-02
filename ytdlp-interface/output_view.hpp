@@ -23,7 +23,7 @@ namespace output_view
 				<l_rate weight=144> <weight=15> <tbrate weight=45> <weight=15> <com_rate weight=55>
 				<> <cbtime weight=304> <> <cbsubs weight=140>
 			> <weight=20>
-			<weight=25 <l_chap weight=67> <weight=10> <com_chap weight=65> <> <cbkeyframes weight=194> <> <cbthumb weight=152> <> <cbmp3 weight=181>>
+			<weight=25 <l_chap weight=67> <weight=10> <com_chap weight=65> <> <cbkeyframes weight=194> <> <cbthumb weight=152> <> <cbmp3 weight=181> <> <cb_live_chat weight=165>>
 			<weight=20> <weight=24 <cbargs weight=164> <weight=15> <com_args> <weight=10> <btnlabel weight=24> <weight=10> <btnerase weight=24>>
 		)";
 
