@@ -175,6 +175,31 @@ namespace live_watch
 		return "https://www.twitch.tv/videos/" + num;
 	}
 
+	inline std::string default_watch_output_template()
+	{
+		return "%(channel,uploader|Channel).48s [%(channel_id,uploader_id,id)s]/%(title).120B [%(id)s] %(epoch)s.%(ext)s";
+	}
+
+	// Reuse only the output filename template from recording Custom arguments.
+	inline std::string output_template_from_args(std::string_view text, std::string fallback)
+	{
+		try
+		{
+			auto args = live_arguments::split_options(text);
+			for(size_t i = 0; i < args.size(); ++i)
+			{
+				if(args[i] == "-o" || args[i] == "--output")
+				{
+					if(i + 1 < args.size() && !args[i + 1].empty()) fallback = args[++i];
+				}
+				else if(args[i].starts_with("--output=") && args[i].size() > 9) fallback = args[i].substr(9);
+				else if(args[i].starts_with("-o") && args[i].size() > 2) fallback = args[i].substr(2);
+			}
+		}
+		catch(const std::exception &) {}
+		return fallback;
+	}
+
 	struct request
 	{
 		std::string url;
@@ -190,6 +215,9 @@ namespace live_watch
 		std::string archive_id;
 		std::string first_report;
 		bool direct_live = false; // Second probe of the same channel, never a recording.
+		bool chat_job = false;
+		std::string chat_folder, chat_output;
+		bool chat() const { return chat_job; }
 		bool archive() const { return !archive_id.empty(); }
 		bool scan() const { return video.id.empty(); }
 		std::vector<std::string> args(const tools &bin, const settings &cfg) const
@@ -199,6 +227,20 @@ namespace live_watch
 			if(scan()) a.push_back("--no-warnings");
 			if(direct_live && (!scan() || archive())) throw std::invalid_argument("Invalid live probe");
 			if(archive() && (!scan() || archive_url(archive_id).empty())) throw std::invalid_argument("Archive video ID");
+			if(chat_job)
+			{
+				if(!valid_id(video.id)) throw std::invalid_argument("Live chat video ID");
+				if(!bin.proxy.empty()) a.insert(a.end(), {"--proxy", bin.proxy});
+				if(!bin.browser.empty()) a.insert(a.end(), {"--cookies-from-browser", bin.browser});
+				else if(!bin.cookies.empty()) a.insert(a.end(), {"--cookies", bin.cookies});
+				if(bin.quickjs) a.insert(a.end(), {"--js-runtimes", "quickjs"});
+				a.insert(a.end(), {"--encoding", "utf-8", "--no-playlist", "--skip-download",
+					"--write-subs", "--sub-langs", "live_chat", "--no-overwrites"});
+				if(!chat_folder.empty()) a.insert(a.end(), {"--paths", chat_folder});
+				a.insert(a.end(), {"--output", chat_output.empty() ? default_watch_output_template() : chat_output,
+					"--", video_url(video.id)});
+				return a;
+			}
 			auto extra = scan() ? std::vector<std::string>{} : (profile ? *profile : cfg.custom).options();
 			auto specified = [&](std::string_view key) {
 				return std::any_of(extra.begin(), extra.end(), [key](const auto &arg) {
@@ -241,7 +283,7 @@ namespace live_watch
 			a.insert(a.end(), {"--retries", "5", "--fragment-retries", "5", "--hls-use-mpegts",
 				"--merge-output-format", "mkv", "--windows-filenames",
 				"--paths", cfg.folder, "--output",
-				"%(channel,uploader|Channel).48s [%(channel_id,uploader_id,id)s]/%(title).120B [%(id)s] %(epoch)s.%(ext)s"});
+				default_watch_output_template()});
 			if(!specified("--match-filters")) a.insert(a.end(), {"--match-filters", "live_status=is_live"});
 			a.insert(a.end(), extra.begin(), extra.end());
 			a.insert(a.end(), {"--no-playlist", "--no-simulate", "--no-overwrites",
@@ -263,6 +305,52 @@ namespace live_watch
 	};
 	using token = std::shared_ptr<control>;
 	using launch_fn = std::function<std::future<result>(const request &, token)>;
+
+	// One chat worker per video ID, shared by the main queue and Live Watch.
+	class chat_manager
+	{
+		struct task { std::string id; token state; std::future<result> done; };
+		std::vector<task> jobs;
+	public:
+		bool active(const std::string &id) const
+		{
+			return std::any_of(jobs.begin(), jobs.end(), [&](const auto &job) { return job.id == id; });
+		}
+		bool start(request req, const launch_fn &launch)
+		{
+			if(!req.chat() || !valid_id(req.video.id) || active(req.video.id)) return false;
+			auto state = std::make_shared<control>();
+			try
+			{
+				auto done = launch(req, state);
+				if(!done.valid()) return false;
+				jobs.push_back({req.video.id, std::move(state), std::move(done)});
+				return true;
+			}
+			catch(const std::exception &) { return false; }
+		}
+		void stop(const std::string &id)
+		{
+			for(auto &job : jobs) if(job.id == id) job.state->stop = true;
+		}
+		void stop_all() { for(auto &job : jobs) job.state->stop = true; }
+		void tick()
+		{
+			for(auto it = jobs.begin(); it != jobs.end();)
+			{
+				if(it->done.wait_for(seconds(0)) != std::future_status::ready) { ++it; continue; }
+				try { (void)it->done.get(); } catch(const std::exception &) {}
+				it = jobs.erase(it);
+			}
+		}
+		void shutdown()
+		{
+			stop_all();
+			for(auto &job : jobs) if(job.done.valid()) job.done.wait();
+			jobs.clear();
+		}
+		~chat_manager() { shutdown(); }
+	};
 	struct status
 	{
 		instant due {};
@@ -408,6 +496,8 @@ namespace live_watch
 
 	// Only the GUI thread owns scheduler state. Workers get an immutable snapshot
 	// of one command and communicate via the future and the three atomics above.
+	using chat_start_fn = std::function<void(const stream &, const std::string &, const live_arguments &)>;
+
 	class monitor
 	{
 		std::list<job> jobs;
@@ -458,6 +548,14 @@ namespace live_watch
 			if(auto r = log.latest(url)) return r->url();
 			return {};
 		}
+		std::vector<std::string> recording_ids(const std::string &url) const
+		{
+			std::vector<std::string> ids;
+			for(const auto &job : jobs)
+				if(!job.req.scan() && job.req.url == url && std::find(ids.begin(), ids.end(), job.req.video.id) == ids.end())
+					ids.push_back(job.req.video.id);
+			return ids;
+		}
 		std::string activity(const std::string &url) const
 		{
 			for(auto &j : jobs) if(!j.req.scan() && j.req.url == url)
@@ -493,7 +591,7 @@ namespace live_watch
 		}
 		~monitor() { shutdown(); }
 
-		void tick(instant now, const std::string &stamp, const launch_fn &launch, const std::string &date_time = {})
+		void tick(instant now, const std::string &stamp, const launch_fn &launch, const std::string &date_time = {}, const chat_start_fn &start_chat = {})
 		{
 			for(auto it = jobs.begin(); it != jobs.end();)
 			{
@@ -574,6 +672,7 @@ namespace live_watch
 						log.begin({v.id, date_time.empty() ? stamp : date_time,
 							display_handle(row.name.empty() ? r.url.substr(r.url.find(".com/") + 5) : row.name),
 							v.title, "Recording", cfg.folder, {}, r.url, {}});
+						if(start_chat) start_chat(v, cfg.folder, cfg.custom);
 						// activity() supplies the current title while recording.
 					}
 				}

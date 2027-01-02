@@ -172,7 +172,7 @@ namespace live_watch
 				return out;
 			}
 			auto now = clock_type::now();
-			const bool timeout = now - start > seconds(req.scan() ? 45 : 90) && !state->opened;
+			const bool timeout = !req.chat() && now - start > seconds(req.scan() ? 45 : 90) && !state->opened;
 			if(!stopping && (state->stop || timeout))
 			{
 				if(req.scan()) return failure("Check timed out");
