@@ -67,7 +67,7 @@ inline void test_live_history()
 	{
 		std::ofstream partial_stream(partial_temp, std::ios::binary);
 		assert(partial_stream);
-		partial_stream << "{\\\"partial\\\":true}\\n";
+		partial_stream << R"json({"partial":true})json" << '\n';
 	}
 	const auto partial_utf8 = partial_path.u8string();
 	result recovered;
