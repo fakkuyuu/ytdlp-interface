@@ -2,7 +2,6 @@
 #include "live_watch.hpp"
 #include "util.hpp"
 #include <windows.h>
-#include <mutex>
 #include <filesystem>
 
 namespace live_watch
