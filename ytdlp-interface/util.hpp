@@ -23,6 +23,9 @@ namespace fs = std::filesystem;
 
 namespace util
 {
+	// Serialize console attachment and CTRL+C delivery across concurrent workers.
+	bool send_ctrl_c(DWORD pid);
+
 	template<typename CharT>
 	struct Sep : public std::numpunct<CharT>
 	{
