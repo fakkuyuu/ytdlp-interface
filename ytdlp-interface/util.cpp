@@ -184,19 +184,27 @@ std::string util::run_piped_process
 			static std::mutex mtx;
 			{
 				std::lock_guard<std::mutex> lock {mtx};
+				// CTRL_BREAK maps to Python's SIGBREAK, whose default Windows
+				// action may terminate the interpreter without unwinding yt-dlp.
+				// Ignore Ctrl+C in this parent while broadcasting it to the child
+				// console, so yt-dlp receives SIGINT/KeyboardInterrupt.
+				const BOOL ignore_own_ctrl_c = SetConsoleCtrlHandler(nullptr, TRUE);
 				if(AttachConsole(pi.dwProcessId))
 				{
-					sent = GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pi.dwProcessId);
+					sent = GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
 					FreeConsole();
 				}
+				if(ignore_own_ctrl_c) SetConsoleCtrlHandler(nullptr, FALSE);
 			}
-			if(sent && WaitForSingleObject(pi.hProcess, 3000) == WAIT_OBJECT_0)
+			// This runs on the download worker, not the UI thread. Give yt-dlp
+			// time to finalize live fragments and finish the FFmpeg mux.
+			if(sent && WaitForSingleObject(pi.hProcess, 120000) == WAIT_OBJECT_0)
 			{
 				if(graceful_exit) *graceful_exit = true;
 				return;
 			}
 		}
-		// Give yt-dlp a bounded graceful-shutdown window, then guarantee exit.
+		// Fall back only if graceful finalization does not finish within the bound.
 		if(WaitForSingleObject(pi.hProcess, 0) != WAIT_OBJECT_0)
 		{
 			TerminateProcess(pi.hProcess, ERROR_CANCELLED);

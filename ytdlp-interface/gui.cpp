@@ -1122,7 +1122,7 @@ bool GUI::process_queue_item(std::wstring url, queue_action action)
 					if(bottom.timer_proc.started()) bottom.timer_proc.stop();
 					const auto fname = conf.ytdlp_path.filename().string();
 					tbpipe.append(url, graceful_exit
-						? "\n[GUI] " + fname + " process was ended gracefully via CTRL+BREAK signal\n"
+						? "\n[GUI] " + fname + " process was ended gracefully via CTRL+C signal\n"
 						: "\n[GUI] " + fname + " process was terminated after stop was requested\n");
 					auto item = lbq.item_from_value(url);
 					auto status = item.text(3);
