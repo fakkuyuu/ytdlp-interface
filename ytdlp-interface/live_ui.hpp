@@ -78,7 +78,7 @@ void GUI::live_tick()
 	auto start_chat = [this](const live_watch::stream &video, const std::string &folder, const live_watch::live_arguments &profile) {
 		const auto fallback = live_watch::default_watch_output_template();
 		const auto output = profile.enabled ? live_watch::output_template_from_args(profile.text, fallback) : fallback;
-		start_live_chat(video.id, video.title, folder, output);
+		start_live_chat(video.id, video.title, folder, output, live_watch::video_url(video.id));
 	};
 	try { watch.tick(live_watch::clock_type::now(), stamp, launch, queue_columns::now(), start_chat); }
 	catch(const std::exception &) { btn_live.caption("Live: error"); return; }

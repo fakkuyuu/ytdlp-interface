@@ -65,11 +65,19 @@ namespace
 settings_t GUI::conf;
 std::unordered_map<std::string, settings_t> GUI::conf_presets;
 
-void GUI::start_live_chat(const std::string &id, const std::string &title, const std::string &folder, const std::string &output_template)
+void GUI::start_live_chat(const std::string &id, const std::string &title, const std::string &folder, const std::string &output_template, const std::string &source_url)
 {
-	if(!conf.cb_live_chat || !live_watch::valid_id(id)) return;
+	if(!conf.cb_live_chat) return;
+	const auto key = nana::to_wstring(source_url);
+	if(!live_watch::valid_id(id))
+	{
+		outbox.append(key, "\n[Live chat] Not started: invalid video ID.\n");
+		return;
+	}
 	if(!live_chats) live_chats = std::make_shared<live_watch::chat_manager>();
+	const bool already_active = live_chats->active(id);
 	live_watch::request req;
+	req.url = source_url;
 	req.video = {id, title};
 	req.chat_job = true;
 	req.chat_folder = folder;
@@ -81,7 +89,10 @@ void GUI::start_live_chat(const std::string &id, const std::string &title, const
 			return live_watch::run(job, args, state);
 		});
 	};
-	live_chats->start(std::move(req), launch);
+	if(live_chats->start(std::move(req), launch))
+		outbox.append(key, "\n[Live chat] Started separate chat download for " + id + ".\n");
+	else if(!already_active)
+		outbox.append(key, "\n[Live chat] Failed to start the chat download process for " + id + ".\n");
 }
 
 void GUI::stop_live_chat(const std::string &id)
@@ -91,7 +102,30 @@ void GUI::stop_live_chat(const std::string &id)
 
 void GUI::tick_live_chat()
 {
-	if(live_chats) live_chats->tick();
+	if(!live_chats) return;
+	for(auto &finished : live_chats->tick())
+	{
+		const auto &out = finished.output;
+		std::string message = "\n[Live chat] " + finished.id + ": ";
+		if(out.file_bytes)
+		{
+			if(out.partial_file)
+				message += "An unfinished .part file remains: ";
+			else if(out.ok)
+				message += "Chat file saved: ";
+			else
+				message += "Partial chat file saved: ";
+			message += out.file + " (" + std::to_string(out.file_bytes) + " bytes).";
+		}
+		else
+		{
+			message += "No chat file was found.";
+			if(!out.file.empty()) message += " Expected path: " + out.file + ".";
+		}
+		if(!out.error.empty()) message += " yt-dlp: " + out.error;
+		message += "\n";
+		outbox.append(nana::to_wstring(finished.url), std::move(message));
+	}
 }
 nana::internationalization GUI::lang;
 
@@ -810,9 +844,11 @@ bool GUI::process_queue_item(std::wstring url, queue_action action)
 						: nana::to_utf8(bottom.outfile.filename().wstring() + L".%(ext)s");
 					if(bottom.cbargs) output = live_watch::output_template_from_args(nana::to_utf8(argset), std::move(output));
 					start_live_chat(id, nana::to_utf8(bottom.vidinfo.value("title", std::string{})),
-						nana::to_utf8(bottom.outpath.wstring()), output);
+						nana::to_utf8(bottom.outpath.wstring()), output, nana::to_utf8(url));
 				}
+				else tbpipe.append(url, "\n[Live chat] Not started: could not resolve the live video ID.\n");
 			}
+			else tbpipe.append(url, "\n[Live chat] Not started: yt-dlp metadata did not identify this item as a current live stream.\n");
 		}
 
 		working = true;

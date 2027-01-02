@@ -168,6 +168,22 @@ inline void test_live_watch()
 	assert(has(args, "--live-from-start") && has(args, "live_status=is_live") && has(args, "firefox"));
 	assert(args.back() == "https://www.youtube.com/watch?v=0123456789_");
 	assert(has(args, named_output) && has(args, cfg.folder));
+	request chat;
+	chat.url = "https://www.youtube.com/watch?v=0123456789_";
+	chat.video = page.live.front();
+	chat.chat_job = true;
+	chat.chat_folder = "D:\\Live Chat";
+	chat.chat_output = "%(title)s.%(ext)s";
+	auto chat_args = chat.args(bin, cfg);
+	assert(has(chat_args, "--skip-download") && has(chat_args, "--write-subs"));
+	assert(has(chat_args, "--sub-langs") && has(chat_args, "live_chat") && has(chat_args, "--no-overwrites"));
+	assert(has(chat_args, chat.chat_folder) && has(chat_args, chat.chat_output));
+	assert(chat_args.back() == chat.url && !has(chat_args, "--live-from-start"));
+	result chat_output;
+	chat_output.parse_output("[download] Destination: D:\\Live Chat\\title.live_chat.json");
+	assert(chat_output.file == "D:\\Live Chat\\title.live_chat.json");
+	chat_output.parse_output("[info] Writing video subtitles to: D:\\Live Chat\\subtitle.live_chat.json");
+	assert(chat_output.file == "D:\\Live Chat\\subtitle.live_chat.json");
 	auto from_now = record;
 	from_now.from_start = false;
 	assert(has(from_now.args(bin, cfg), named_output));
@@ -218,6 +234,19 @@ inline void test_live_watch()
 			assert(rejected);
 		}
 	}
+	chat_manager chats;
+	std::promise<result> chat_reply;
+	assert(chats.start(chat, [&](const request &, token) { return chat_reply.get_future(); }));
+	assert(chats.active(chat.video.id) && chats.tick().empty());
+	result chat_finished;
+	chat_finished.file = "D:\\Live Chat\\title.live_chat.json";
+	chat_finished.file_bytes = 321;
+	chat_finished.error = "Stopped";
+	chat_reply.set_value(chat_finished);
+	auto chat_completions = chats.tick();
+	assert(chat_completions.size() == 1 && chat_completions.front().id == chat.video.id);
+	assert(chat_completions.front().url == chat.url && chat_completions.front().output.file_bytes == 321);
+	assert(!chats.active(chat.video.id));
 	monitor m;
 	cfg.add("@other");
 	cfg.custom = {true, true, live_test_options};

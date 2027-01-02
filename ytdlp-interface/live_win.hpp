@@ -133,7 +133,7 @@ namespace live_watch
 			{
 				if(line == "LW_OPEN:" + req.video.id) state->opened = true;
 				if(line == "LW_SAVED:" + req.video.id) out.saved = true;
-				if(line.starts_with("LW_")) out.parse_output(line);
+				if(line.starts_with("LW_") || req.chat()) out.parse_output(line);
 				if(line.starts_with("LW_BYTES:"))
 				{
 					uint64_t count = 0;
@@ -168,7 +168,7 @@ namespace live_watch
 				if(GetExitCodeProcess(pi.hProcess, &exit_code)) out.trace.exit_code = exit_code;
 				out.ok = !stopping && !state->stop && exit_code == 0;
 				if(!out.ok && out.error.empty()) out.error = "yt-dlp exit " + std::to_string(exit_code);
-				if(!req.scan()) out.inspect_file();
+				if(!req.scan()) out.inspect_file(req.chat());
 				return out;
 			}
 			auto now = clock_type::now();
@@ -180,7 +180,15 @@ namespace live_watch
 				out.error = timeout ? "Recording startup timed out" : "Stopped";
 				interrupt(pi.dwProcessId);
 			}
-			if(stopping && now - *stopping > seconds(8)) return out;
+			if(stopping && now - *stopping > seconds(req.chat() ? 25 : 8))
+			{
+				if(req.chat())
+				{
+					out.error = "Chat stop timed out before yt-dlp finalized the file";
+					out.inspect_file(true);
+				}
+				return out;
+			}
 		}
 	}
 }

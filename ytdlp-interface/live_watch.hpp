@@ -99,7 +99,7 @@ namespace live_watch
 	struct stream { std::string id, title; };
 	struct result
 	{
-		bool ok = false, saved = false;
+		bool ok = false, saved = false, partial_file = false;
 		uintmax_t file_bytes = 0;
 		std::string error, channel_name, file, recorded_title;
 		std::vector<stream> live;
@@ -110,14 +110,29 @@ namespace live_watch
 
 		// Check the final media file on the worker, never on the GUI timer.
 		// after_move by itself cannot tell us that the target is still there.
-		void inspect_file()
+		void inspect_file(bool allow_partial = false)
 		{
 			file_bytes = 0;
+			partial_file = false;
 			if(file.empty()) return;
 			try
 			{
 				std::error_code ec;
-				const std::filesystem::path path(std::u8string(file.begin(), file.end()));
+				auto path = std::filesystem::path(std::u8string(file.begin(), file.end()));
+				if(!std::filesystem::is_regular_file(path, ec) && allow_partial)
+				{
+					ec.clear();
+					auto partial = path;
+					partial += ".part";
+					if(std::filesystem::is_regular_file(partial, ec))
+					{
+						const auto encoded = partial.u8string();
+						file.assign(reinterpret_cast<const char *>(encoded.data()), encoded.size());
+						path = std::move(partial);
+						partial_file = true;
+					}
+				}
+				ec.clear();
 				if(!std::filesystem::is_regular_file(path, ec)) return;
 				const auto size = std::filesystem::file_size(path, ec);
 				if(!ec) file_bytes = size;
@@ -127,6 +142,21 @@ namespace live_watch
 
 		void parse_output(const std::string &line)
 		{
+			auto destination = [&](std::string_view prefix) {
+				if(!line.starts_with(prefix)) return false;
+				auto value = std::string_view(line).substr(prefix.size());
+				while(!value.empty() && (value.front() == ' ' || value.front() == '\t')) value.remove_prefix(1);
+				while(!value.empty() && (value.back() == ' ' || value.back() == '\t' || value.back() == '\r')) value.remove_suffix(1);
+				if(value.size() >= 2 && value.front() == '"' && value.back() == '"')
+				{
+					value.remove_prefix(1);
+					value.remove_suffix(1);
+				}
+				if(value.empty() || value.find('\0') != value.npos) return false;
+				file.assign(value);
+				return true;
+			};
+			if(destination("[download] Destination: ") || destination("[info] Writing video subtitles to: ")) return;
 			// JSON quoting keeps Windows slashes, spaces and embedded newlines intact.
 			auto read = [&](std::string_view prefix, std::string &dest) {
 				if(!line.starts_with(prefix)) return;
@@ -309,7 +339,10 @@ namespace live_watch
 	// One chat worker per video ID, shared by the main queue and Live Watch.
 	class chat_manager
 	{
-		struct task { std::string id; token state; std::future<result> done; };
+	public:
+		struct completion { std::string id, url; result output; };
+	private:
+		struct task { std::string id, url; token state; std::future<result> done; };
 		std::vector<task> jobs;
 	public:
 		bool active(const std::string &id) const
@@ -324,7 +357,7 @@ namespace live_watch
 			{
 				auto done = launch(req, state);
 				if(!done.valid()) return false;
-				jobs.push_back({req.video.id, std::move(state), std::move(done)});
+				jobs.push_back({req.video.id, req.url, std::move(state), std::move(done)});
 				return true;
 			}
 			catch(const std::exception &) { return false; }
@@ -334,14 +367,20 @@ namespace live_watch
 			for(auto &job : jobs) if(job.id == id) job.state->stop = true;
 		}
 		void stop_all() { for(auto &job : jobs) job.state->stop = true; }
-		void tick()
+		std::vector<completion> tick()
 		{
+			std::vector<completion> finished;
 			for(auto it = jobs.begin(); it != jobs.end();)
 			{
 				if(it->done.wait_for(seconds(0)) != std::future_status::ready) { ++it; continue; }
-				try { (void)it->done.get(); } catch(const std::exception &) {}
+				result output;
+				try { output = it->done.get(); }
+				catch(const std::exception &e) { output.error = e.what(); }
+				catch(...) { output.error = "Unknown live chat worker failure"; }
+				finished.push_back({it->id, it->url, std::move(output)});
 				it = jobs.erase(it);
 			}
+			return finished;
 		}
 		void shutdown()
 		{

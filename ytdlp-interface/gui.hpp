@@ -323,7 +323,7 @@ private:
 	std::shared_ptr<live_watch::monitor> live;
 	std::shared_ptr<live_watch::archive_checks> queue_checks;
 	std::shared_ptr<live_watch::chat_manager> live_chats;
-	void start_live_chat(const std::string &id, const std::string &title, const std::string &folder, const std::string &output_template);
+	void start_live_chat(const std::string &id, const std::string &title, const std::string &folder, const std::string &output_template, const std::string &source_url);
 	void stop_live_chat(const std::string &id);
 	void tick_live_chat();
 	live_watch::tools watch_tools(bool quickjs) const;
