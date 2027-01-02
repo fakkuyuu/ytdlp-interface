@@ -1340,6 +1340,7 @@ bool GUI::restore_cached_item(gui_bottom &bottom, nlohmann::json j, bool complet
 
 void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, bool restoring, nlohmann::json *batch, std::optional<bool> cached, bool completed)
 {
+	if(url.empty()) return;
 	using namespace nana;
 
 	auto item {lbq.item_from_value(url)};
