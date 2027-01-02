@@ -92,9 +92,11 @@ inline void test_live_history()
 	assert(recovered.partial_file && recovered.file_bytes > 0);
 	assert(std::filesystem::is_regular_file(partial_path));
 	assert(!std::filesystem::exists(partial_temp));
-	assert(!std::filesystem::exists(partial_fragment));
-	assert(!std::filesystem::exists(partial_index));
+	assert(std::filesystem::exists(partial_fragment));
+	assert(std::filesystem::exists(partial_index));
 	std::filesystem::remove(partial_path, cleanup_error);
+	std::filesystem::remove(partial_fragment, cleanup_error);
+	std::filesystem::remove(partial_index, cleanup_error);
 
 	// Normal yt-dlp finalization must also clean leftover raw fragments.
 	{
@@ -114,7 +116,7 @@ inline void test_live_history()
 	}
 	result completed;
 	completed.file.assign(reinterpret_cast<const char *>(partial_utf8.data()), partial_utf8.size());
-	completed.inspect_file(true);
+	completed.inspect_file(true, true);
 	assert(!completed.partial_file && completed.file_bytes > 0);
 	assert(!std::filesystem::exists(partial_fragment));
 	assert(!std::filesystem::exists(partial_index));
