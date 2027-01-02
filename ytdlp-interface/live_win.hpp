@@ -188,7 +188,7 @@ namespace live_watch
 					// Wait for termination before inspecting or renaming its .part file.
 					TerminateProcess(pi.hProcess, ERROR_CANCELLED);
 					WaitForSingleObject(pi.hProcess, 2000);
-					out.error = "Chat process did not stop cleanly; recovered available partial chat data";
+					out.error = "Chat process did not stop cleanly; remaining chat fragments were kept for recovery";
 					out.inspect_file(true);
 				}
 				return out;
