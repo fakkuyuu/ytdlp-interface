@@ -34,12 +34,12 @@ jobs:
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 /DNOMINMAX tests\live_watch.cpp /Fe:live-watch-test.exe && live-watch-test.exe"
+          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 /DNOMINMAX /I nana\include tests\live_watch.cpp /Fe:live-watch-test.exe && live-watch-test.exe"
       - name: Verify fork release filtering and revision ordering
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 tests\fork_update.cpp /Fe:fork-update-test.exe && fork-update-test.exe"
+          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /EHsc /std:c++20 /utf-8 /I nana\include tests\fork_update.cpp /Fe:fork-update-test.exe && fork-update-test.exe"
       - name: Verify queue column sorting on Windows
         shell: pwsh
         run: |
