@@ -1,6 +1,7 @@
 #pragma once
 #include "../ytdlp-interface/live_watch.hpp"
 #include <cassert>
+#include <iostream>
 #include <fstream>
 #include "live_arguments_fixture.hpp"
 #include "live_drop.hpp"
@@ -89,6 +90,23 @@ inline void test_live_history()
 	result recovered;
 	recovered.file.assign(reinterpret_cast<const char *>(partial_utf8.data()), partial_utf8.size());
 	recovered.inspect_file(true);
+	if(!recovered.partial_file || recovered.file_bytes == 0)
+	{
+		std::error_code debug_error;
+		std::cerr << "chat recovery diagnostic: partial_file=" << recovered.partial_file
+			<< " bytes=" << recovered.file_bytes
+			<< " file=" << recovered.file
+			<< " final_exists=" << std::filesystem::exists(partial_path, debug_error)
+			<< " part_exists=" << std::filesystem::exists(partial_temp, debug_error)
+			<< " part_regular=" << std::filesystem::is_regular_file(partial_temp, debug_error);
+		debug_error.clear();
+		if(std::filesystem::exists(partial_temp, debug_error))
+		{
+			debug_error.clear();
+			std::cerr << " part_size=" << std::filesystem::file_size(partial_temp, debug_error);
+		}
+		std::cerr << std::endl;
+	}
 	assert(recovered.partial_file && recovered.file_bytes > 0);
 	assert(std::filesystem::is_regular_file(partial_path));
 	assert(!std::filesystem::exists(partial_temp));
