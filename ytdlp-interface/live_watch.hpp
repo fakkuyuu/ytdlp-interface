@@ -122,7 +122,12 @@ namespace live_watch
 				bool aggregate_ready = false;
 				bool empty_final = false;
 				const bool final_is_regular = std::filesystem::is_regular_file(final_path, ec);
-				if(ec) return;
+				// A missing final file is expected when recovering "<file>.part" after STOP.
+				// Some Windows filesystem implementations report it through ec rather
+				// than only returning false; do not abort the recovery path for that case.
+				if(ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory)
+					ec.clear();
+				else if(ec) return;
 				if(final_is_regular)
 				{
 					const auto size = std::filesystem::file_size(final_path, ec);
