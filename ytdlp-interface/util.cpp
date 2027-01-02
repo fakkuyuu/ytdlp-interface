@@ -173,34 +173,36 @@ std::string util::run_piped_process
 		return cbprog ? "failed" : ret;
 	}
 
-	auto killproc = [&] (bool quick)
+	bool termination_attempted {false};
+	auto killproc = [&]
 	{
+		if(termination_attempted) return;
+		termination_attempted = true;
+		BOOL sent {FALSE};
 		if(!g_exiting)
 		{
 			static std::mutex mtx;
-			std::lock_guard<std::mutex> lock {mtx};
-			if(AttachConsole(pi.dwProcessId))
 			{
-				auto res {GenerateConsoleCtrlEvent(CTRL_C_EVENT, pi.dwProcessId)};
-				FreeConsole();
-				if(res && WaitForSingleObject(pi.hProcess, 6000) == WAIT_OBJECT_0)
+				std::lock_guard<std::mutex> lock {mtx};
+				if(AttachConsole(pi.dwProcessId))
 				{
-					if(graceful_exit)
-						*graceful_exit = true;
-					return;
+					sent = GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pi.dwProcessId);
+					FreeConsole();
 				}
 			}
+			if(sent && WaitForSingleObject(pi.hProcess, 3000) == WAIT_OBJECT_0)
+			{
+				if(graceful_exit) *graceful_exit = true;
+				return;
+			}
 		}
-		auto hwnd {hwnd_from_pid(pi.dwProcessId)};
-		if(hwnd)
+		// Give yt-dlp a bounded graceful-shutdown window, then guarantee exit.
+		if(WaitForSingleObject(pi.hProcess, 0) != WAIT_OBJECT_0)
 		{
-			if(IsWindow(hwnd))
-				SendMessage(hwnd, WM_CLOSE, 0, 0);
-			else TerminateProcess(pi.hProcess, 0);
+			TerminateProcess(pi.hProcess, ERROR_CANCELLED);
+			WaitForSingleObject(pi.hProcess, 2000);
 		}
-		else TerminateProcess(pi.hProcess, 0);
-		if(graceful_exit)
-			*graceful_exit = false;
+		if(graceful_exit) *graceful_exit = false;
 	};
 
 	const bool quick {cmd.find(L" -j ") != -1 || cmd.find(L" -J ") != -1};
@@ -234,7 +236,7 @@ std::string util::run_piped_process
 
 			if(working && !(*working))
 			{
-				killproc(quick);
+				killproc();
 				break;
 			}
 
@@ -373,7 +375,7 @@ std::string util::run_piped_process
 			GetExitCodeProcess(pi.hProcess, &exit_code);
 			if(exit_code == STILL_ACTIVE)
 			{
-				killproc(quick);
+				killproc();
 			}
 			break;
 		}
@@ -387,7 +389,7 @@ std::string util::run_piped_process
 			ret = "failed";
 		if(exit_code == STILL_ACTIVE)
 		{
-			killproc(quick);
+			killproc();
 		}
 	}
 

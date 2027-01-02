@@ -325,6 +325,7 @@ bool GUI::process_queue_item(std::wstring url, queue_action action)
 			return false;
 		}
 		bottom.download_slot.released = false;
+		bottom.stop.reset();
 		exit_confirmation::download transfer(active_downloads);
 		if(qurl == url)
 			btndl.caption("Stop download");
@@ -766,7 +767,7 @@ bool GUI::process_queue_item(std::wstring url, queue_action action)
 			transfer = std::move(transfer)]() mutable
 		{
 			queue_access::worker access;
-			if(g_exiting || !working) return;
+			if(g_exiting) return;
 			if(fs::exists(conf.ytdlp_path))
 				tbpipe.append(url, L"[GUI] executing command line: " + display_cmd + L"\n\n");
 			else tbpipe.append(url, L"ytdlp.exe not found: " + conf.ytdlp_path.wstring());
@@ -987,6 +988,7 @@ bool GUI::process_queue_item(std::wstring url, queue_action action)
 			auto observe = [&](std::string_view line) { return !collection && progress.feed(line, render); };
 			const auto res {util::run_piped_process(cmd, &working, cb_append, cb_progress, &graceful_exit,
 				tempfile.filename().string(), observe)};
+			const bool user_stopped = bottom.stop.requested();
 			bottom.received_procmsg = false;
 			std::set<fs::path> outputs;
 			double output_bytes = 0;
@@ -1016,16 +1018,47 @@ bool GUI::process_queue_item(std::wstring url, queue_action action)
 			}
 			if(!outputs.empty())
 				bottom.printed_path = collection ? outputs.begin()->parent_path() : *outputs.begin();
-			const bool clean_exit = working && res != "failed" && paths_valid;
-			const bool verified = collection ? clean_exit && expected_files > 0 && outputs.size() == expected_files :
-				progress.verified(clean_exit, outputs.size(), expected_files);
+			const bool clean_exit = !user_stopped && working && res != "failed" && paths_valid;
+			const bool verified = !user_stopped && (collection ? clean_exit && expected_files > 0 && outputs.size() == expected_files :
+				progress.verified(clean_exit, outputs.size(), expected_files));
 			if(verified && !queue_store().mark_done(nana::to_utf8(url)))
 				queue_write_failed = true;
-			if(working && res != "failed" && !verified)
+			if(!user_stopped && working && res != "failed" && !verified)
 				tbpipe.append(url, "\n[GUI] Output files could not be confirmed. Keeping this item in the queue.\n");
 
-			if(working && bottoms.index(url) > 0)
+			if((working || user_stopped) && bottoms.index(url) > 0)
 			{
+				if(user_stopped)
+				{
+					if(bottom.timer_proc.started()) bottom.timer_proc.stop();
+					const auto fname = conf.ytdlp_path.filename().string();
+					tbpipe.append(url, graceful_exit
+						? "\n[GUI] " + fname + " process was ended gracefully via CTRL+BREAK signal\n"
+						: "\n[GUI] " + fname + " process was terminated after stop was requested\n");
+					auto item = lbq.item_from_value(url);
+					auto status = item.text(3);
+					auto pos = status.find(']');
+					if(pos != std::string::npos)
+						status = "stopped (" + status.substr(1, pos - 1) + ")";
+					else if(status.find('%') != std::string::npos)
+						status = "stopped (" + status + ")";
+					else status = "stopped";
+					lbq.set_line_text(url, {"", "", status, "", "", "", "", ""});
+					save_queue = true;
+					bottom.started = false;
+					if(qurl == url)
+					{
+						btndl.caption("Start download");
+						btndl.enabled(true);
+					}
+					if(conf.cb_autostart && !bottom.started_on_add)
+						start_next_urls(url);
+					else if(i_taskbar)
+						i_taskbar->SetProgressState(hwnd, TBPF_NOPROGRESS);
+					transfer.finish();
+					reap_downloads = true;
+					return;
+				}
 				if(bottom.timer_proc.started())
 					bottom.timer_proc.stop();
 				if(!collection)
@@ -1089,35 +1122,16 @@ bool GUI::process_queue_item(std::wstring url, queue_action action)
 	}
 	else
 	{
-		btndl.enabled(false);
 		if(bottom.timer_proc.started())
 			bottom.timer_proc.stop();
-		if(bottom.dl_thread.joinable())
-		{
-			working = false;
-			bottom.dl_thread.join();
-		}
-		bottom.received_procmsg = false;
-		const auto fname {conf.ytdlp_path.filename().string()};
-		if(graceful_exit)
-			tbpipe.append(url, "\n[GUI] " + fname + " process was ended gracefully via Ctrl+C signal\n");
-		else tbpipe.append(url, "\n[GUI] " + fname + " process was ended forcefully via WM_CLOSE message\n");
-		auto item {lbq.item_from_value(url)};
-		auto text {item.text(3)};
-		auto pos {text.find(']')};
-		if(pos != -1)
-			lbq.set_line_text(url, {"", "", "stopped (" + text.substr(1, pos - 1) + ")", "", "", "", "", ""});
-		else if(text.find('%') != -1)
-			lbq.set_line_text(url, {"", "", "stopped (" + text + ")", "", "", "", "", ""});
-		else lbq.set_line_text(url, {"", "", "stopped", "", "", "", "", ""});
-		btndl.enabled(true);
+		if(!bottom.stop.request()) return false; // already stopping
 		if(qurl == url)
-			btndl.caption("Start download");
-		bottom.started = false;
-		if(conf.cb_autostart && !bottom.started_on_add)
-			start_next_urls(url);
-		else if(i_taskbar) i_taskbar->SetProgressState(hwnd, TBPF_NOPROGRESS);
-		return false; // stopped
+		{
+			btndl.enabled(false);
+			btndl.caption("Stopping...");
+		}
+		working = false;
+		return false; // stop requested; worker finalizes asynchronously
 	}
 }
 

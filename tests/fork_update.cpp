@@ -15,6 +15,7 @@
 #include "output_view.hpp"
 #include "local_encoder_fixture.hpp"
 #include "release_checks.hpp"
+#include "../ytdlp-interface/queue_download.hpp"
 int main(int argc, char **argv)
 {
 #ifdef _WIN32
@@ -115,6 +116,16 @@ LW_FILE:"D:\\Custom path\\test.mkv"
 	test_youtube_ad();
 	test_queue_channel();
 	test_release_checks();
+	{
+		queue_download::stop_state stop;
+		assert(!stop.requested());
+		assert(stop.request());
+		assert(stop.requested());
+		assert(!stop.request());
+		stop.reset();
+		assert(!stop.requested());
+		assert(stop.request());
+	}
 	using nlohmann::json;
 	assert(!revision_of("v2.21.0") && !revision_of("v2.21.0-r13a") && !revision_of("v2.21.0-r65536"));
 	assert(revision_of("v2.21.0-r15") == 15);

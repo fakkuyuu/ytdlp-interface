@@ -7,6 +7,15 @@
 
 namespace queue_download
 {
+	class stop_state
+	{
+		std::atomic_bool requested_ {false};
+	public:
+		bool request() noexcept { return !requested_.exchange(true); }
+		bool requested() const noexcept { return requested_.load(); }
+		void reset() noexcept { requested_ = false; }
+	};
+
 	// A slow postprocessor can free one slot but still owns its queue row.
 	struct slot
 	{

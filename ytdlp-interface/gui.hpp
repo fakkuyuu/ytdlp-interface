@@ -123,6 +123,7 @@ private:
 		bool uses_slot() const { return started && !download_slot.released; }
 		bool is_collection() const { return is_playlist() || is_ytchan || is_bcchan || is_yttab; }
 		std::atomic_bool working {false}, graceful_exit {false}, working_info {true}, started {false}, queue_info_ready {false}, fetching_metadata {false};
+		queue_download::stop_state stop;
 		fs::path outpath, outfile, merger_path, download_path, printed_path;
 		nlohmann::json vidinfo, playlist_info;
 		std::vector<bool> playlist_selection;
