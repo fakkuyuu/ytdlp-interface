@@ -11,7 +11,6 @@
 #include <winternl.h> // NT_SUCCESS macro
 
 #include <iostream>
-#include <mutex>
 #include <codecvt>
 
 #pragma warning (disable: 4244)
@@ -50,23 +49,6 @@ static void sanitize_log_utf8(std::string &text)
 logger g_log;
 bool g_exiting;
 
-bool util::send_ctrl_c(DWORD pid)
-{
-	// AttachConsole changes the GUI process's console attachment globally.
-	// Serialize both the media and live-chat workers around this operation.
-	static std::mutex console_attachment_mutex;
-	std::lock_guard<std::mutex> lock(console_attachment_mutex);
-	if(!AttachConsole(pid)) return false;
-
-	// AttachConsole resets this process's control-handler table. Ignore the
-	// broadcast in the parent, while allowing yt-dlp on the attached console
-	// to receive SIGINT/KeyboardInterrupt.
-	const BOOL ignore_own_ctrl_c = SetConsoleCtrlHandler(nullptr, TRUE);
-	const BOOL sent = ignore_own_ctrl_c ? GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) : FALSE;
-	FreeConsole();
-	if(ignore_own_ctrl_c) SetConsoleCtrlHandler(nullptr, FALSE);
-	return sent != FALSE;
-}
 
 std::string util::format_int(std::uint64_t i)
 {
