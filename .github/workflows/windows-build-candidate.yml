@@ -1,13 +1,13 @@
 name: Build Windows x64 candidate (r37)
 on:
   push:
-    branches: [fix/async-stop-r36, feature/live-chat-download]
+    branches: [fix/async-stop-r36, feature/live-chat-download, fix/reject-empty-clipboard-url]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
-    if: github.repository == 'fakkuyuu/ytdlp-interface' && (github.ref == 'refs/heads/fix/async-stop-r36' || github.ref == 'refs/heads/feature/live-chat-download')
+    if: github.repository == 'fakkuyuu/ytdlp-interface' && (github.ref == 'refs/heads/fix/async-stop-r36' || github.ref == 'refs/heads/feature/live-chat-download' || github.ref == 'refs/heads/fix/reject-empty-clipboard-url')
     timeout-minutes: 45
     runs-on: windows-2022
     steps:
