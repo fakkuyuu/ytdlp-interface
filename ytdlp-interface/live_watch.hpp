@@ -185,7 +185,7 @@ namespace live_watch
 	{
 		try
 		{
-			auto args = live_arguments::split_options(text);
+			auto args = split_options(text);
 			for(size_t i = 0; i < args.size(); ++i)
 			{
 				if(args[i] == "-o" || args[i] == "--output")
