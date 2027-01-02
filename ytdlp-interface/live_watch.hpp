@@ -119,58 +119,73 @@ namespace live_watch
 			{
 				std::error_code ec;
 				const auto final_path = std::filesystem::path(std::u8string(file.begin(), file.end()));
+				bool aggregate_ready = false;
 				if(std::filesystem::is_regular_file(final_path, ec))
 				{
 					const auto size = std::filesystem::file_size(final_path, ec);
-					if(!ec) file_bytes = size;
-					if(file_bytes || !salvage_partial) return;
-				}
-				if(!salvage_partial) return;
-
-				ec.clear();
-				auto partial_path = final_path;
-				partial_path += ".part";
-				if(!std::filesystem::is_regular_file(partial_path, ec)) return;
-				const auto size = std::filesystem::file_size(partial_path, ec);
-				if(ec || !size) return;
-
-				// The live-chat downloader writes processed JSONL records to this
-				// aggregate .part file as each fragment is parsed. Preserve those
-				// records under the expected sidecar name if STOP interrupts yt-dlp
-				// before its normal final rename.
-				ec.clear();
-				std::filesystem::rename(partial_path, final_path, ec);
-				partial_file = true;
-				file_bytes = size;
-				if(ec)
-				{
-					const auto encoded = partial_path.u8string();
-					file.assign(reinterpret_cast<const char *>(encoded.data()), encoded.size());
-				}
-				else
-				{
-					// Once the aggregate sidecar is preserved, discard only the
-					// unprocessed raw fragments and stale resume index for this chat.
-					auto directory = final_path.parent_path();
-					if(directory.empty()) directory = ".";
-					auto prefix = final_path.filename().u8string();
-					prefix += u8".part-Frag";
-					std::error_code scan_error;
-					for(std::filesystem::directory_iterator it(directory, scan_error), end;
-						!scan_error && it != end; it.increment(scan_error))
+					if(!ec && size)
 					{
-						const auto name = it->path().filename().u8string();
-						if(name.starts_with(prefix))
-						{
-							std::error_code remove_error;
-							std::filesystem::remove(it->path(), remove_error);
-						}
+						file_bytes = size;
+						aggregate_ready = true;
 					}
-					auto resume_index = final_path;
-					resume_index += ".ytdl";
-					std::error_code remove_error;
-					std::filesystem::remove(resume_index, remove_error);
 				}
+				if(!aggregate_ready)
+				{
+					if(!salvage_partial) return;
+					ec.clear();
+					auto partial_path = final_path;
+					partial_path += ".part";
+					if(!std::filesystem::is_regular_file(partial_path, ec)) return;
+					const auto size = std::filesystem::file_size(partial_path, ec);
+					if(ec || !size) return;
+
+					// Preserve processed JSONL records before cleaning raw fragments.
+					// This also handles a STOP that arrives before yt-dlp's final rename.
+					ec.clear();
+					if(std::filesystem::exists(final_path, ec) && !ec)
+					{
+						ec.clear();
+						std::filesystem::remove(final_path, ec); // Remove only an empty/incomplete target.
+						if(ec) return;
+					}
+					ec.clear();
+					std::filesystem::rename(partial_path, final_path, ec);
+					if(ec)
+					{
+						partial_file = true;
+						file_bytes = size;
+						const auto encoded = partial_path.u8string();
+						file.assign(reinterpret_cast<const char *>(encoded.data()), encoded.size());
+						return; // Keep every raw fragment when the aggregate cannot be preserved.
+					}
+					partial_file = true;
+					file_bytes = size;
+					aggregate_ready = true;
+				}
+				if(!aggregate_ready) return;
+
+				// A completed aggregate can exist either because yt-dlp finalized it
+				// normally or because the .part file above was recovered. In both
+				// cases, remove only this chat's now-redundant fragments and index.
+				auto directory = final_path.parent_path();
+				if(directory.empty()) directory = ".";
+				auto prefix = final_path.filename().u8string();
+				prefix += u8".part-Frag";
+				std::error_code scan_error;
+				for(std::filesystem::directory_iterator it(directory, scan_error), end;
+					!scan_error && it != end; it.increment(scan_error))
+				{
+					const auto name = it->path().filename().u8string();
+					if(name.starts_with(prefix))
+					{
+						std::error_code remove_error;
+						std::filesystem::remove(it->path(), remove_error);
+					}
+				}
+				auto resume_index = final_path;
+				resume_index += ".ytdl";
+				std::error_code remove_error;
+				std::filesystem::remove(resume_index, remove_error);
 			}
 			catch(const std::exception &) {}
 		}
