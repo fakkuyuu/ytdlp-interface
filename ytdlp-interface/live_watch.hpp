@@ -120,14 +120,19 @@ namespace live_watch
 				std::error_code ec;
 				const auto final_path = std::filesystem::path(std::u8string(file.begin(), file.end()));
 				bool aggregate_ready = false;
-				if(std::filesystem::is_regular_file(final_path, ec))
+				bool empty_final = false;
+				const bool final_is_regular = std::filesystem::is_regular_file(final_path, ec);
+				if(ec) return;
+				if(final_is_regular)
 				{
 					const auto size = std::filesystem::file_size(final_path, ec);
-					if(!ec && size)
+					if(ec) return;
+					if(size)
 					{
 						file_bytes = size;
 						aggregate_ready = true;
 					}
+					else empty_final = true;
 				}
 				if(!aggregate_ready)
 				{
@@ -135,17 +140,16 @@ namespace live_watch
 					ec.clear();
 					auto partial_path = final_path;
 					partial_path += ".part";
-					if(!std::filesystem::is_regular_file(partial_path, ec)) return;
+					if(!std::filesystem::is_regular_file(partial_path, ec) || ec) return;
 					const auto size = std::filesystem::file_size(partial_path, ec);
 					if(ec || !size) return;
 
 					// Preserve processed JSONL records before cleaning raw fragments.
 					// This also handles a STOP that arrives before yt-dlp's final rename.
-					ec.clear();
-					if(std::filesystem::exists(final_path, ec) && !ec)
+					if(empty_final)
 					{
 						ec.clear();
-						std::filesystem::remove(final_path, ec); // Remove only an empty/incomplete target.
+						std::filesystem::remove(final_path, ec);
 						if(ec) return;
 					}
 					ec.clear();
@@ -164,7 +168,7 @@ namespace live_watch
 				}
 				if(!aggregate_ready) return;
 
-				// A completed aggregate can exist either because yt-dlp finalized it
+				// A completed aggregate can exist because yt-dlp finalized it
 				// normally or because the .part file above was recovered. In both
 				// cases, remove only this chat's now-redundant fragments and index.
 				auto directory = final_path.parent_path();
