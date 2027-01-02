@@ -281,6 +281,11 @@ void GUI::make_form()
 			const auto pos2 {text.find_first_not_of(url_chars, 0)};
 			if(pos2 != -1)
 				text = text.erase(pos2, -1);
+			if(text.empty())
+			{
+				l_url.caption("The clipboard text does not contain a URL.");
+				return;
+			}
 			if(text.starts_with(LR"(https://www.youtube.com/watch?v=)"))
 				if(text.find(L"&list=") == 43)
 					text.erase(43);
