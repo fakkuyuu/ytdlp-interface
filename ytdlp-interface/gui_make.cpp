@@ -514,6 +514,7 @@ void GUI::make_form_bottom()
 	gpopt["cbsubs"] << cbsubs;
 	gpopt["cbthumb"] << cbthumb;
 	gpopt["cbtime"] << cbtime;
+	gpopt["cb_live_chat"] << cb_live_chat;
 	gpopt["cbargs"] << cbargs;
 	gpopt["com_args"] << com_args;
 	gpopt["btnlabel"] << btnlabel;
@@ -932,6 +933,12 @@ void GUI::make_form_bottom()
 	cbkeyframes.check(conf.cbkeyframes);
 	cbmp3.check(conf.cbmp3);
 	cbargs.check(conf.cbargs);
+	cb_live_chat.check(conf.cb_live_chat);
+	cb_live_chat.events().checked([&]
+	{
+		conf.cb_live_chat = cb_live_chat.checked();
+		if(!conf.cb_live_chat && live_chats) live_chats->stop_all();
+	});
 
 	cbtime.events().checked([&]
 	{

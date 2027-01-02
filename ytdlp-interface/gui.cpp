@@ -63,6 +63,35 @@ namespace
 
 settings_t GUI::conf;
 std::unordered_map<std::string, settings_t> GUI::conf_presets;
+
+void GUI::start_live_chat(const std::string &id, const std::string &title, const std::string &folder, const std::string &output_template)
+{
+	if(!conf.cb_live_chat || !live_watch::valid_id(id)) return;
+	if(!live_chats) live_chats = std::make_shared<live_watch::chat_manager>();
+	live_watch::request req;
+	req.video = {id, title};
+	req.chat_job = true;
+	req.chat_folder = folder;
+	req.chat_output = output_template;
+	auto bin = watch_tools(true);
+	auto launch = [bin](const live_watch::request &job, live_watch::token state) {
+		auto args = job.args(bin, live_watch::settings{});
+		return std::async(std::launch::async, [job, args = std::move(args), state] {
+			return live_watch::run(job, args, state);
+		});
+	};
+	live_chats->start(std::move(req), launch);
+}
+
+void GUI::stop_live_chat(const std::string &id)
+{
+	if(live_chats && !id.empty()) live_chats->stop(id);
+}
+
+void GUI::tick_live_chat()
+{
+	if(live_chats) live_chats->tick();
+}
 nana::internationalization GUI::lang;
 
 
@@ -117,6 +146,7 @@ GUI::GUI() : themed_form {std::bind(&GUI::apply_theme, this, std::placeholders::
 	tqueue.elapse([this]
 	{
 		if(!queue_loaded || g_exiting) return;
+		tick_live_chat();
 		live_tick();
 		if(!thr_queue_remove.joinable())
 		{
@@ -762,6 +792,28 @@ bool GUI::process_queue_item(std::wstring url, queue_action action)
 			queue_save_item(bottom, {item.text(1), item.text(2), "queued", "---",
 				item.text(5), item.text(6), item.text(7), item.text(8)});
 
+		// Start a separate chat-only process for a confirmed single live video.
+		if(conf.cb_live_chat && !collection)
+		{
+			const auto live_status = bottom.vidinfo.value("live_status", std::string{});
+			const auto live_flag = bottom.vidinfo.find("is_live");
+			const bool is_live = live_status == "is_live" ||
+				(live_flag != bottom.vidinfo.end() && live_flag->is_boolean() && live_flag->get<bool>());
+			if(is_live)
+			{
+				const auto id = live_watch::queue_video_id(nana::to_utf8(url));
+				if(!id.empty())
+				{
+					std::string output = bottom.outfile.empty()
+						? nana::to_utf8(conf.output_template)
+						: nana::to_utf8(bottom.outfile.filename().wstring() + L".%(ext)s");
+					if(bottom.cbargs) output = live_watch::output_template_from_args(nana::to_utf8(argset), std::move(output));
+					start_live_chat(id, nana::to_utf8(bottom.vidinfo.value("title", std::string{})),
+						nana::to_utf8(bottom.outpath.wstring()), output);
+				}
+			}
+		}
+
 		working = true;
 		bottom.dl_thread = std::thread([&, tempfile, display_cmd, cmd, url, expected_files, collection, duration_hint, on_add,
 			transfer = std::move(transfer)]() mutable
@@ -1122,6 +1174,7 @@ bool GUI::process_queue_item(std::wstring url, queue_action action)
 	}
 	else
 	{
+		stop_live_chat(live_watch::queue_video_id(nana::to_utf8(url)));
 		if(bottom.timer_proc.started())
 			bottom.timer_proc.stop();
 		if(!bottom.stop.request()) return false; // already stopping

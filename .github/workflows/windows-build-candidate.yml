@@ -1,13 +1,13 @@
 name: Build Windows x64 candidate (r37)
 on:
   push:
-    branches: [fix/async-stop-r36]
+    branches: [fix/async-stop-r36, feature/live-chat-download]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
-    if: github.repository == 'fakkuyuu/ytdlp-interface' && github.ref == 'refs/heads/fix/async-stop-r36'
+    if: github.repository == 'fakkuyuu/ytdlp-interface' && (github.ref == 'refs/heads/fix/async-stop-r36' || github.ref == 'refs/heads/feature/live-chat-download')
     timeout-minutes: 45
     runs-on: windows-2022
     steps:

@@ -75,7 +75,12 @@ void GUI::live_tick()
 			return live_watch::run(req, args, state);
 		});
 	};
-	try { watch.tick(live_watch::clock_type::now(), stamp, launch, queue_columns::now()); }
+	auto start_chat = [this](const live_watch::stream &video, const std::string &folder, const live_watch::live_arguments &profile) {
+		const auto fallback = live_watch::default_watch_output_template();
+		const auto output = profile.enabled ? live_watch::output_template_from_args(profile.text, fallback) : fallback;
+		start_live_chat(video.id, video.title, folder, output);
+	};
+	try { watch.tick(live_watch::clock_type::now(), stamp, launch, queue_columns::now(), start_chat); }
 	catch(const std::exception &) { btn_live.caption("Live: error"); return; }
 	if(watch.dirty)
 	{
@@ -484,11 +489,16 @@ void GUI::fm_live(const std::vector<std::string> &links, bool show_history)
 		if(!erase && !watch.cfg.channels[pos].enabled && !save_options()) return;
 		auto next = watch.cfg;
 		auto &ch = next.channels[pos];
-		if(watch.recordings(ch.url) && MessageBoxW(owner, L"Stop this channel's recording? Partial files may be left on disk.",
+		const auto recording_ids = watch.recording_ids(ch.url);
+		if(!recording_ids.empty() && MessageBoxW(owner, L"Stop this channel's recording? Partial files may be left on disk.",
 			L"Live watch", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
 		if(erase) next.channels.erase(next.channels.begin() + pos);
 		else ch.enabled = !ch.enabled;
-		if(save(std::move(next))) rebuild(pos);
+		if(save(std::move(next)))
+		{
+			for(const auto &id : recording_ids) stop_live_chat(id);
+			rebuild(pos);
+		}
 	};
 	remove.events().click([&] { manage(true); });
 	pause.events().click([&] { manage(false); });
