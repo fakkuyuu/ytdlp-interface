@@ -96,6 +96,49 @@ inline void test_live_history()
 	assert(!std::filesystem::exists(partial_index));
 	std::filesystem::remove(partial_path, cleanup_error);
 
+	// Normal yt-dlp finalization must also clean leftover raw fragments.
+	{
+		std::ofstream final_stream(partial_path, std::ios::binary);
+		assert(final_stream);
+		final_stream << R"json({"complete":true})json" << '\\n';
+	}
+	{
+		std::ofstream fragment_stream(partial_fragment, std::ios::binary);
+		assert(fragment_stream);
+		fragment_stream << "orphan fragment";
+	}
+	{
+		std::ofstream index_stream(partial_index, std::ios::binary);
+		assert(index_stream);
+		index_stream << "{}";
+	}
+	result completed;
+	completed.file.assign(reinterpret_cast<const char *>(partial_utf8.data()), partial_utf8.size());
+	completed.inspect_file(true);
+	assert(!completed.partial_file && completed.file_bytes > 0);
+	assert(!std::filesystem::exists(partial_fragment));
+	assert(!std::filesystem::exists(partial_index));
+	std::filesystem::remove(partial_path, cleanup_error);
+
+	// Without a finalized aggregate, raw fragments are valuable and must remain.
+	{
+		std::ofstream fragment_stream(partial_fragment, std::ios::binary);
+		assert(fragment_stream);
+		fragment_stream << "only remaining data";
+	}
+	{
+		std::ofstream index_stream(partial_index, std::ios::binary);
+		assert(index_stream);
+		index_stream << "{}";
+	}
+	result unavailable;
+	unavailable.file.assign(reinterpret_cast<const char *>(partial_utf8.data()), partial_utf8.size());
+	unavailable.inspect_file(true);
+	assert(std::filesystem::exists(partial_fragment));
+	assert(std::filesystem::exists(partial_index));
+	std::filesystem::remove(partial_fragment, cleanup_error);
+	std::filesystem::remove(partial_index, cleanup_error);
+
 	auto legacy = restored.encode();
 	legacy.at(0).erase("channel_url");
 	legacy.at(0).erase("note");
