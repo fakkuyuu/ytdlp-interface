@@ -1,4 +1,5 @@
 ﻿#include "gui.hpp"
+#include "url_input.hpp"
 #include "queue_access.hpp"
 #include "queue_columns.hpp"
 #include "queue_archive.hpp"
@@ -1341,6 +1342,17 @@ bool GUI::restore_cached_item(gui_bottom &bottom, nlohmann::json j, bool complet
 void GUI::add_url(std::wstring url, bool refresh, bool saveq, const size_t cat, bool restoring, nlohmann::json *batch, std::optional<bool> cached, bool completed)
 {
 	using namespace nana;
+
+	// Local absolute paths may contain spaces; malformed URL text must be
+	// rejected before it enters the queue or reaches request_favicon/yt-dlp.
+	const bool is_local_file = !url.empty() && url.find(L"://") == url.npos && fs::path(url).is_absolute();
+	if(url_input::should_reject(url, is_local_file))
+	{
+		if(!restoring)
+			MessageBoxW(hwnd, L"The input contains whitespace and is not a valid URL. Enter one complete URL; encode spaces as %20.",
+				L"Invalid URL", MB_OK | MB_ICONWARNING);
+		return;
+	}
 
 	auto item {lbq.item_from_value(url)};
 
