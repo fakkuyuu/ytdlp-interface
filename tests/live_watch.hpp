@@ -60,14 +60,30 @@ inline void test_live_history()
 	auto partial_path = std::filesystem::temp_directory_path() / "ytdlp-interface-live-chat-stop-test.live_chat.json";
 	auto partial_temp = partial_path;
 	partial_temp += ".part";
+	auto partial_fragment = partial_path;
+	partial_fragment += ".part-Frag14";
+	auto partial_index = partial_path;
+	partial_index += ".ytdl";
 	std::error_code cleanup_error;
-	std::filesystem::remove(partial_path, cleanup_error);
-	cleanup_error.clear();
-	std::filesystem::remove(partial_temp, cleanup_error);
+	for(const auto &path : {partial_path, partial_temp, partial_fragment, partial_index})
+	{
+		cleanup_error.clear();
+		std::filesystem::remove(path, cleanup_error);
+	}
 	{
 		std::ofstream partial_stream(partial_temp, std::ios::binary);
 		assert(partial_stream);
 		partial_stream << R"json({"partial":true})json" << '\n';
+	}
+	{
+		std::ofstream fragment_stream(partial_fragment, std::ios::binary);
+		assert(fragment_stream);
+		fragment_stream << "raw fragment";
+	}
+	{
+		std::ofstream index_stream(partial_index, std::ios::binary);
+		assert(index_stream);
+		index_stream << "{}";
 	}
 	const auto partial_utf8 = partial_path.u8string();
 	result recovered;
@@ -76,6 +92,8 @@ inline void test_live_history()
 	assert(recovered.partial_file && recovered.file_bytes > 0);
 	assert(std::filesystem::is_regular_file(partial_path));
 	assert(!std::filesystem::exists(partial_temp));
+	assert(!std::filesystem::exists(partial_fragment));
+	assert(!std::filesystem::exists(partial_index));
 	std::filesystem::remove(partial_path, cleanup_error);
 
 	auto legacy = restored.encode();

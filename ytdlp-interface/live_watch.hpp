@@ -147,6 +147,30 @@ namespace live_watch
 					const auto encoded = partial_path.u8string();
 					file.assign(reinterpret_cast<const char *>(encoded.data()), encoded.size());
 				}
+				else
+				{
+					// Once the aggregate sidecar is preserved, discard only the
+					// unprocessed raw fragments and stale resume index for this chat.
+					auto directory = final_path.parent_path();
+					if(directory.empty()) directory = ".";
+					auto prefix = final_path.filename().u8string();
+					prefix += u8".part-Frag";
+					std::error_code scan_error;
+					for(std::filesystem::directory_iterator it(directory, scan_error), end;
+						!scan_error && it != end; it.increment(scan_error))
+					{
+						const auto name = it->path().filename().u8string();
+						if(name.starts_with(prefix))
+						{
+							std::error_code remove_error;
+							std::filesystem::remove(it->path(), remove_error);
+						}
+					}
+					auto resume_index = final_path;
+					resume_index += ".ytdl";
+					std::error_code remove_error;
+					std::filesystem::remove(resume_index, remove_error);
+				}
 			}
 			catch(const std::exception &) {}
 		}
