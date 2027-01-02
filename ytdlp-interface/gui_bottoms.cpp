@@ -78,8 +78,9 @@ auto GUI::gui_bottoms::url_at(int idx)
 
 GUI::gui_bottom *GUI::gui_bottoms::back() const
 {
-	if(!insertion_order.empty())
-		return bottoms.at(insertion_order.back()).get();
+	for(auto it = insertion_order.rbegin(); it != insertion_order.rend(); ++it)
+		if(auto found = bottoms.find(*it); found != bottoms.end())
+			return found->second.get();
 	return nullptr;
 }
 
@@ -139,7 +140,10 @@ void GUI::gui_bottoms::show(std::wstring key)
 GUI::gui_bottom &GUI::gui_bottoms::add(std::wstring url)
 {
 	if(url.empty() && !bottoms.empty())
+	{
 		bottoms.clear();
+		insertion_order.clear();
+	}
 	auto it {bottoms.find(url)};
 	if(it == bottoms.end())
 	{
@@ -173,11 +177,8 @@ GUI::gui_bottom &GUI::gui_bottoms::add(std::wstring url)
 
 void GUI::gui_bottoms::erase(std::wstring url)
 {
-	if(bottoms.contains(url))
-	{
-		insertion_order.remove(url);
-		bottoms.erase(url);
-	}
+	insertion_order.remove(url);
+	bottoms.erase(url);
 }
 
 
