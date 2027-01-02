@@ -172,24 +172,24 @@ namespace live_watch
 				{
 					// Delete raw fragments only after a clean, complete chat download.
 					// STOP-recovered aggregates keep their raw fragments for data recovery.
-				auto directory = final_path.parent_path();
-				if(directory.empty()) directory = ".";
-				auto prefix = final_path.filename().u8string();
-				prefix += u8".part-Frag";
-				std::error_code scan_error;
-				for(std::filesystem::directory_iterator it(directory, scan_error), end;
-					!scan_error && it != end; it.increment(scan_error))
-				{
-					const auto name = it->path().filename().u8string();
-					if(name.starts_with(prefix))
+					auto directory = final_path.parent_path();
+					if(directory.empty()) directory = ".";
+					auto prefix = final_path.filename().u8string();
+					prefix += u8".part-Frag";
+					std::error_code scan_error;
+					for(std::filesystem::directory_iterator it(directory, scan_error), end;
+						!scan_error && it != end; it.increment(scan_error))
 					{
-						std::error_code remove_error;
-						std::filesystem::remove(it->path(), remove_error);
+						const auto name = it->path().filename().u8string();
+						if(name.starts_with(prefix))
+						{
+							std::error_code remove_error;
+							std::filesystem::remove(it->path(), remove_error);
+						}
 					}
-				}
-				auto resume_index = final_path;
-				resume_index += ".ytdl";
-				std::error_code remove_error;
+					auto resume_index = final_path;
+					resume_index += ".ytdl";
+					std::error_code remove_error;
 					std::filesystem::remove(resume_index, remove_error);
 				}
 			}
