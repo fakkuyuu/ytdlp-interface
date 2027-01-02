@@ -180,7 +180,7 @@ namespace live_watch
 				out.error = timeout ? "Recording startup timed out" : "Stopped";
 				interrupt(pi.dwProcessId);
 			}
-			if(stopping && now - *stopping > seconds(8))
+			if(stopping && now - *stopping > seconds(req.chat() ? 30 : 8))
 			{
 				if(req.chat())
 				{
