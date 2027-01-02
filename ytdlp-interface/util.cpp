@@ -165,7 +165,7 @@ std::string util::run_piped_process
 
 	PROCESS_INFORMATION pi {0};
 
-	BOOL res {CreateProcessW(NULL, &cmd.front(), NULL, NULL, TRUE, CREATE_NEW_CONSOLE|CREATE_NEW_PROCESS_GROUP, NULL, NULL, &si, &pi)};
+	BOOL res {CreateProcessW(NULL, &cmd.front(), NULL, NULL, TRUE, CREATE_NEW_CONSOLE, NULL, NULL, &si, &pi)};
 	if(!res)
 	{
 		CloseHandle(hPipeWrite);
@@ -186,15 +186,16 @@ std::string util::run_piped_process
 				std::lock_guard<std::mutex> lock {mtx};
 				// CTRL_BREAK maps to Python's SIGBREAK, whose default Windows
 				// action may terminate the interpreter without unwinding yt-dlp.
-				// Ignore Ctrl+C in this parent while broadcasting it to the child
-				// console, so yt-dlp receives SIGINT/KeyboardInterrupt.
-				const BOOL ignore_own_ctrl_c = SetConsoleCtrlHandler(nullptr, TRUE);
+				// AttachConsole resets this process's control-handler table, so
+				// ignore our own Ctrl+C only after attaching to the child's console.
 				if(AttachConsole(pi.dwProcessId))
 				{
-					sent = GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
+					const BOOL ignore_own_ctrl_c = SetConsoleCtrlHandler(nullptr, TRUE);
+					if(ignore_own_ctrl_c)
+						sent = GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
 					FreeConsole();
+					if(ignore_own_ctrl_c) SetConsoleCtrlHandler(nullptr, FALSE);
 				}
-				if(ignore_own_ctrl_c) SetConsoleCtrlHandler(nullptr, FALSE);
 			}
 			// This runs on the download worker, not the UI thread. Give yt-dlp
 			// time to finalize live fragments and finish the FFmpeg mux.
