@@ -100,7 +100,7 @@ inline void test_live_history()
 	{
 		std::ofstream final_stream(partial_path, std::ios::binary);
 		assert(final_stream);
-		final_stream << R"json({"complete":true})json" << '\\n';
+		final_stream << R"json({"complete":true})json" << '\n';
 	}
 	{
 		std::ofstream fragment_stream(partial_fragment, std::ios::binary);
