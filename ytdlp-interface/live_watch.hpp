@@ -110,7 +110,7 @@ namespace live_watch
 
 		// Check the final media file on the worker, never on the GUI timer.
 		// after_move by itself cannot tell us that the target is still there.
-		void inspect_file(bool salvage_partial = false)
+		void inspect_file(bool salvage_partial = false, bool cleanup_fragments = false)
 		{
 			file_bytes = 0;
 			partial_file = false;
@@ -168,9 +168,10 @@ namespace live_watch
 				}
 				if(!aggregate_ready) return;
 
-				// A completed aggregate can exist because yt-dlp finalized it
-				// normally or because the .part file above was recovered. In both
-				// cases, remove only this chat's now-redundant fragments and index.
+				if(cleanup_fragments)
+				{
+					// Delete raw fragments only after a clean, complete chat download.
+					// STOP-recovered aggregates keep their raw fragments for data recovery.
 				auto directory = final_path.parent_path();
 				if(directory.empty()) directory = ".";
 				auto prefix = final_path.filename().u8string();
@@ -189,7 +190,8 @@ namespace live_watch
 				auto resume_index = final_path;
 				resume_index += ".ytdl";
 				std::error_code remove_error;
-				std::filesystem::remove(resume_index, remove_error);
+					std::filesystem::remove(resume_index, remove_error);
+				}
 			}
 			catch(const std::exception &) {}
 		}
