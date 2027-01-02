@@ -12,6 +12,7 @@
 #include <fstream>
 #include <sstream>
 #include <codecvt>
+#include <mutex>
 
 #include <nana/gui.hpp>
 
@@ -24,7 +25,20 @@ namespace fs = std::filesystem;
 namespace util
 {
 	// Serialize console attachment and CTRL+C delivery across concurrent workers.
-	bool send_ctrl_c(DWORD pid);
+	inline bool send_ctrl_c(DWORD pid)
+	{
+		static std::mutex console_attachment_mutex;
+		std::lock_guard<std::mutex> lock(console_attachment_mutex);
+		if(!AttachConsole(pid)) return false;
+
+		// AttachConsole resets this process's control-handler table. Ignore the
+		// broadcast in the parent while allowing yt-dlp to receive SIGINT.
+		const BOOL ignore_own_ctrl_c = SetConsoleCtrlHandler(nullptr, TRUE);
+		const BOOL sent = ignore_own_ctrl_c ? GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) : FALSE;
+		FreeConsole();
+		if(ignore_own_ctrl_c) SetConsoleCtrlHandler(nullptr, FALSE);
+		return sent != FALSE;
+	}
 
 	template<typename CharT>
 	struct Sep : public std::numpunct<CharT>
