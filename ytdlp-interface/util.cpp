@@ -11,6 +11,7 @@
 #include <winternl.h> // NT_SUCCESS macro
 
 #include <iostream>
+#include <mutex>
 #include <codecvt>
 
 #pragma warning (disable: 4244)
@@ -48,6 +49,24 @@ static void sanitize_log_utf8(std::string &text)
 
 logger g_log;
 bool g_exiting;
+
+bool util::send_ctrl_c(DWORD pid)
+{
+	// AttachConsole changes the GUI process's console attachment globally.
+	// Serialize both the media and live-chat workers around this operation.
+	static std::mutex console_attachment_mutex;
+	std::lock_guard<std::mutex> lock(console_attachment_mutex);
+	if(!AttachConsole(pid)) return false;
+
+	// AttachConsole resets this process's control-handler table. Ignore the
+	// broadcast in the parent, while allowing yt-dlp on the attached console
+	// to receive SIGINT/KeyboardInterrupt.
+	const BOOL ignore_own_ctrl_c = SetConsoleCtrlHandler(nullptr, TRUE);
+	const BOOL sent = ignore_own_ctrl_c ? GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) : FALSE;
+	FreeConsole();
+	if(ignore_own_ctrl_c) SetConsoleCtrlHandler(nullptr, FALSE);
+	return sent != FALSE;
+}
 
 std::string util::format_int(std::uint64_t i)
 {
@@ -181,22 +200,7 @@ std::string util::run_piped_process
 		BOOL sent {FALSE};
 		if(!g_exiting)
 		{
-			static std::mutex mtx;
-			{
-				std::lock_guard<std::mutex> lock {mtx};
-				// CTRL_BREAK maps to Python's SIGBREAK, whose default Windows
-				// action may terminate the interpreter without unwinding yt-dlp.
-				// AttachConsole resets this process's control-handler table, so
-				// ignore our own Ctrl+C only after attaching to the child's console.
-				if(AttachConsole(pi.dwProcessId))
-				{
-					const BOOL ignore_own_ctrl_c = SetConsoleCtrlHandler(nullptr, TRUE);
-					if(ignore_own_ctrl_c)
-						sent = GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
-					FreeConsole();
-					if(ignore_own_ctrl_c) SetConsoleCtrlHandler(nullptr, FALSE);
-				}
-			}
+			sent = util::send_ctrl_c(pi.dwProcessId);
 			// This runs on the download worker, not the UI thread. Give yt-dlp
 			// time to finalize live fragments and finish the FFmpeg mux.
 			if(sent && WaitForSingleObject(pi.hProcess, 120000) == WAIT_OBJECT_0)
